@@ -2,5 +2,5 @@
 
 #[test]
 fn public_api_names_the_crate() {
-    assert_eq!(yubikit::name(), "yubikit");
+    assert_eq!(ykit::name(), "ykit");
 }

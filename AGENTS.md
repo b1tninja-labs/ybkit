@@ -1,6 +1,6 @@
 # Instructions for coding agents
 
-`yubikit` is a Rust workspace (edition 2024, MSRV 1.85). Read `docs/layout.md` before adding modules.
+`ykit` is a Rust workspace (edition 2024, MSRV 1.85). Read `docs/layout.md` before adding modules.
 
 ## Commands
 

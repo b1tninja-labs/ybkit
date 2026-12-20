@@ -1,6 +1,6 @@
 # Sources
 
-The sources for `yubikit`. Rule: a row of `ROADMAP.md` names an obligation only where the source below was **read**;
+The sources for `ykit`. Rule: a row of `ROADMAP.md` names an obligation only where the source below was **read**;
 otherwise it is `[open]` and names the source to read. "Located" means a search found it and nothing more was read.
 
 ## Blocker: no Yubico document is served
