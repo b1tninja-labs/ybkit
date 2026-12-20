@@ -1,6 +1,6 @@
-# yubikeykit roadmap: the obligation matrix and the open decisions
+# yubikit roadmap: the obligation matrix and the open decisions
 
-Written 2026-12-20. `yubikeykit` is a Rust workspace; `PLAN.md` holds the design and the ladder, `docs/sources.md` the
+Written 2026-12-20. `yubikit` is a Rust workspace; `PLAN.md` holds the design and the ladder, `docs/sources.md` the
 sources and what was read. Rows are `Status | Obligation | Anchor | Test`, the grammar `projecthub sync` reads for Rust
 projects. Every row is `[open]` today: no Yubico document is served by `primarysource`, and nothing here was read, so an
 anchor reading "unread" means the source must be imported and read before the row can say what the obligation is.
@@ -33,7 +33,7 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 
 | # | Decision | Default until answered |
 |---|---|---|
-| D1 | Name: `yubikeykit` was free on crates.io on 2026-12-20; publish at all? | `publish = false` stays |
+| D1 | Name: the owner chose `yubikit` on 2026-12-20 (it was `yubikeykit`); availability on crates.io is **not checked**, and Yubico ships libraries under that name; publish at all? | `publish = false` stays |
 | D2 | Which Yubico documents are the primary source, and are they imported into `primarysource` or pinned locally | nothing built until answered |
 | D3 | Path dependency on `cardkit` for the APDU layer, or a copy of the few shapes | no dependency |
 | D4 | Is a real device ever opened by a test, and on which host | no: emulated device only |

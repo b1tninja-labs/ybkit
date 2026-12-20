@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "yubikeykit"
+name = "yubikit"
 version = "0.1.0"

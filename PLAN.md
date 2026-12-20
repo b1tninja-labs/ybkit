@@ -1,4 +1,4 @@
-# yubikeykit: YubiKey device protocols as typed, I/O-free Rust
+# yubikit: YubiKey device protocols as typed, I/O-free Rust
 
 Status: **scaffolded 2026-12-20 at the owner's request; untiered and unsequenced; no behaviour built.** The Rust
 workspace and its gates exist; every obligation in `ROADMAP.md` is `[open]`.
@@ -22,7 +22,7 @@ It exists so a passkey, smart-card or attestation test can talk to, or stand in 
 | A TPM | `tpmkit`, and `vtpmkit` for a software TPM device |
 | Passkey passthrough into a Hyper-V guest | `hyperward` (`ROADMAP.md` rows `passkey.*`) and `rdpkit` |
 
-`yubikeykit` does **not** re-implement any of those. Whether it takes a path dependency on `cardkit` for the APDU
+`yubikit` does **not** re-implement any of those. Whether it takes a path dependency on `cardkit` for the APDU
 layer is open decision D3 in `ROADMAP.md`; there is no dependency arrow today.
 
 ## What it must not do

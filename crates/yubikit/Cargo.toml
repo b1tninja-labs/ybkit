@@ -1,12 +1,12 @@
 [package]
-name = "yubikeykit"
+name = "yubikit"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "YubiKey device protocols (management, OTP, OATH, PIV management, FIDO) as typed, I/O-free Rust crates, built from Yubico's published documentation"
 readme = "../../README.md"
-publish = false # remove once the name is confirmed free: python names.py --crates yubikeykit
+publish = false # remove once the name is confirmed free: python names.py --crates yubikit
 
 [lints]
 workspace = true
