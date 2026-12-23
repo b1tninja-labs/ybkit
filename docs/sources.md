@@ -3,49 +3,41 @@
 The sources for `ykit`. Rule: a row of `ROADMAP.md` names an obligation only where the source below was **read**;
 otherwise it is `[open]` and names the source to read. "Located" means a search found it and nothing more was read.
 
-## Blocker: no Yubico document is served
+## The `yubico` collection
 
-`primarysource_collections` was listed on 2026-12-20 (rung 0). It serves 38 collections: bluetooth, c2sp, can, card,
-chm, cimschema, dotnet, draft, dwarf, ecma, elf, fido, gm, iana, iec, ieee802, info, iso, itu, itur, man, msdocs, msos,
-nist, oid, openspecs, plan9, posix, rfc, sae, sysvabi, tcg, tianocore, truststore, uefi, usb, virtio, w3c. **None is a
-Yubico collection.** Searches for "YubiKey" / "Yubico" found nothing in `card` and `usb`; in `nist` only incidental
-mentions in SP 1800-13 and SP 1800-17 (deployment prose, no interface); in `fido` only a YubiKey 5 name string inside a
-Convenience Metadata Service example. None of these describes a YubiKey interface. Nothing was downloaded.
+Imported 2026-12-23 (ROADMAP D2): the owner approved the eleven pages and ran them into the `yubico` collection of
+`primarysource` (commits `ef7da1d`, `7d5eca8` there). The bytes live under `$PRIMARYSOURCE_HOME/yubico/`, outside both
+repositories; Yubico grants no licence to redistribute them, so **no page text enters this tree**. A running MCP server
+lists the collection only after a restart; the CLI is `primarysource yubico read "<ref>"`. The pages carry no version,
+so a citation is the ref plus the fetch date and the page's sha256.
 
-So the Yubico management interface, OTP interface, OATH applet and PIV extensions are **unread and not served**.
-Until a source is imported or pinned (ROADMAP row 1, decision D2) there is no layout, tag, applet identifier, command
-code or status word that may be written.
+Read means the named sections below were opened. Everything else in a page is unread. Tables that were read came out
+with their columns intact; none was compared with the page in a browser.
 
-## What must be imported
+| doc id | Kind | sha256 | Sections read |
+|---|---|---|---|
+| `ykoath` | specification | `44b94628c1a6` | General Definitions (Instructions, ALGORITHMS, TYPES, PROPERTIES), SELECT, LIST |
+| `piv-extensions` | specification | `4a4936f9c832` | Instructions, GET METADATA |
+| `config-reference` | reference | `e4775437c704` | Reading Information, Writing Information |
+| `set-device-info` | sdk-manual | `0b971806ef12` | Full command APDU info |
+| `otp-commands` | sdk-manual | `51d95dfb1ba4` | Status structure, Commands (a list of links) |
+| `otp-configure-slot` | sdk-manual | `ffdfd1f571ff` | Data: Configuration structure |
+| `ykdef` | source | `c0ca58a5c187` | fetched; the code is **not read** |
+| `oath-commands` | sdk-manual | `797e93ac4ef2` | fetched; outline only |
+| `piv-commands` | sdk-manual | `2ec2d307d8df` | fetched; outline only |
+| `piv-attestation` | reference | `eba19cc5e671` | fetched; outline only |
+| `otp-read-status` | sdk-manual | `d1aea9a53d32` | fetched; outline only |
 
-- Yubico's developer documentation for the management interface, the OTP interface, the OATH applet and the PIV
-  extensions (located only by name; unread). Importing means a human fetching the pages or PDFs into a new
-  `primarysource` collection (or pinning them locally with a hash); nothing was fetched here.
+## Open questions from the reading
 
-## Located on Yubico's site (not served, not imported)
-
-Found 2026-12-21 by search subagents reading HTML through a fetch tool that returns a digest, not the raw page. Nothing
-was saved. This is **located**, not read: titles and headings are unverified, and no `ROADMAP.md` anchor may cite them
-until the page itself is read. No page seen carries a version or date except where said.
-
-| Interface | Page | Kind (our classification) |
-|---|---|---|
-| OATH | <https://developers.yubico.com/OATH/YKOATH_Protocol.html> "YKOATH Protocol Specification" | device-level specification |
-| OATH | <https://docs.yubico.com/yesdk/users-manual/application-oath/oath-commands.html> | SDK V1 manual with APDUs; lists a rename command the specification's headings lack |
-| PIV | <https://developers.yubico.com/PIV/Introduction/Yubico_extensions.html> "Yubico extensions" | device-level description |
-| PIV | <https://developers.yubico.com/PIV/Introduction/PIV_attestation.html> | feature description |
-| PIV | <https://docs.yubico.com/yesdk/users-manual/application-piv/commands.html> | SDK V1 manual; lists biometric commands the "Yubico extensions" headings lack |
-| Management | <https://developers.yubico.com/yubikey-manager/Config_Reference.html> "YubiKey 5 Series Configuration Reference Guide" | closest to a protocol document; calls itself a reference guide |
-| Management | <https://docs.yubico.com/yesdk/users-manual/application-u2f/apdu/set-device-info.html> | SDK manual, APDU level |
-| OTP | <https://docs.yubico.com/yesdk/users-manual/application-otp/otp-commands.html> (and `commands-read-status.html`, `commands-configure-slot.html` beside it) | SDK V1 manual, APDU level; how to build a valid configuration is left to a "TBD" page |
-| OTP | <https://github.com/Yubico/yubikey-personalization/blob/master/ykcore/ykdef.h> | source code, BSD-2-Clause repository, archived 2025-02-20 |
-
-Not found (not proof of absence): a versioned specification for the management or OTP interface, and prose
-documentation of the OTP HID feature-report protocol.
-
-Terms: the Technical Manual says all rights reserved; the website terms (2020-05-13) showed no grant to copy or
-redistribute site text. Treat the pages as not redistributable when deciding D2 (our inference). SDK repository
-licences (Apache-2.0, BSD) were not checked to cover the manual pages.
+- **Management tags disagree.** `config-reference§Writing Information` gives `0x0c` as the tag for Enabled NFC
+  Capabilities, and also as the tag for Reset. `config-reference§Reading Information` and
+  `set-device-info§Full command APDU info` use `0x0e` for enabled NFC capabilities. Do not write either from this until
+  a third source (`ykdef`, or Yubico's SDK source) settles it: it is a configuration write.
+- **OTP configuration** cannot be built from the manual alone: `otp-configure-slot` defers how to make a valid one to a
+  "TBD" page.
+- No versioned specification for the management or OTP interface was found, and no prose description of the OTP HID
+  feature-report protocol.
 
 ## Read through served collections
 
@@ -64,3 +56,4 @@ licences (Apache-2.0, BSD) were not checked to cover the manual pages.
 | 2026-12-20 | Scaffold only | nothing read |
 | 2026-12-20 | Rung 0: `primarysource_collections`; searches for YubiKey/Yubico in card, usb, nist, fido; info for RFC 4226, RFC 6238, SP 800-73pt2-5, USB CCID 1.1; read RFC 4226 §5.3, RFC 6238 §5, SP 800-73pt2-5 §3 (head) | no Yubico source served; generic anchors located |
 | 2026-12-21 | Three subagents: Yubico pages located (HTML digests); RFC 4226 Appendix D, RFC 6238 Appendix B, errata, SP 800-73pt2-5 §3 | candidates for D2 recorded; still nothing Yubico served |
+| 2026-12-23 | `primarysource yubico sync` (eleven pages, all fetched); read the sections listed above | Yubico sources served; rungs 1 to 5 can be anchored; one tag conflict open |

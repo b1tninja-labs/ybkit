@@ -2,8 +2,8 @@
 
 Written 2026-12-20. `ykit` is a Rust workspace; `PLAN.md` holds the design and the ladder, `docs/sources.md` the
 sources and what was read. Rows are `Status | Obligation | Anchor | Test`, the grammar `projecthub sync` reads for Rust
-projects. Every row is `[open]` today: no Yubico document is served by `primarysource`, and nothing here was read, so an
-anchor reading "unread" means the source must be imported and read before the row can say what the obligation is.
+projects. Every row is `[open]` today: nothing is built. An anchor names `primarysource` sections that were read
+(`docs/sources.md`); "unread" means the source is named and must be read before the row can say what the obligation is.
 
 Status:
 
@@ -19,13 +19,13 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 
 | Status | Obligation | Anchor | Test |
 |---|---|---|---|
-| [open] | Source import: Yubico's published developer documentation for the management, OTP, OATH and PIV interfaces is imported into a served collection or pinned locally, and the choice is recorded (rung 0) | `docs/sources.md`, "What must be imported"; owner or a `primarysource` session. Checked 2026-12-20: still no Yubico collection served | none: review of `primarysource_collections` |
-| [open] | Spine: read each interface's document and write its title, version and what was read into `docs/sources.md`, then replace the "unread" anchors in this table with sections (rung 0) | Yubico developer documentation (unread, not served); generic anchors recorded in `docs/sources.md` 2026-12-20 | none: review |
-| [open] | Constants: interface, applet and tag identifiers and the status-word table, carried as typed values with names and checked against the documents (rung 1) | Yubico developer documentation (unread) | none: not started |
-| [open] | Management interface: framing of the device-information read and the configuration write, kept apart so a read can never send a write (rung 2) | Yubico developer documentation (unread) | none: not started |
-| [open] | OATH: applet selection, list, calculate and put framing over APDU shapes, with the RFC 4226 and RFC 6238 vectors as tests, found through `primarysource` `rfc_*` tools (rung 3) | RFC 4226 §5.3 and Appendix D, RFC 6238 Appendix B with verified erratum 2866 (read), via `primarysource`; Yubico OATH documentation (unread, not served) | none: not started |
-| [open] | OTP interface: slot configuration and status report layout (rung 4) | Yubico developer documentation (unread) | none: not started |
-| [open] | PIV additions: the vendor commands layered on `cardkit`'s `piv-model`, in a way that does not duplicate it (rung 5) | NIST SP 800-73-5 Part 2 §3 (`sp800-73pt2-5`, read; tables extract scrambled); Yubico PIV documentation (unread, not served) | none: not started |
+| [open] | Source import: Yubico's published developer documentation for the management, OTP, OATH and PIV interfaces is imported into a served collection or pinned locally, and the choice is recorded (rung 0) | `docs/sources.md`, "The `yubico` collection": imported 2026-12-23; a restarted MCP server has not been checked yet | none: review of `primarysource_collections` |
+| [open] | Spine: read each interface's document and write its title, version and what was read into `docs/sources.md`, then replace the "unread" anchors in this table with sections (rung 0) | `docs/sources.md`, "The `yubico` collection"; four pages are fetched with their outline only read | none: review |
+| [open] | Constants: interface, applet and tag identifiers and the status-word table, carried as typed values with names and checked against the documents (rung 1) | `yubico:ykoath§General Definitions`, `yubico:piv-extensions§Instructions`, `yubico:config-reference§Reading Information` | none: not started |
+| [open] | Management interface: framing of the device-information read and the configuration write, kept apart so a read can never send a write (rung 2) | `yubico:config-reference§Reading Information` and `§Writing Information` (reference, not a specification; NFC tag conflict open in `docs/sources.md`) | none: not started |
+| [open] | OATH: applet selection, list, calculate and put framing over APDU shapes, with the RFC 4226 and RFC 6238 vectors as tests, found through `primarysource` `rfc_*` tools (rung 3) | RFC 4226 §5.3 and Appendix D, RFC 6238 Appendix B with verified erratum 2866 (read), via `primarysource`; `yubico:ykoath§SELECT INSTRUCTION` and `§LIST INSTRUCTION` (CALCULATE and PUT unread) | none: not started |
+| [open] | OTP interface: slot configuration and status report layout (rung 4) | `yubico:otp-commands§Status structure`, `yubico:otp-configure-slot§data-configuration-structure` (SDK manual; `ykdef` unread) | none: not started |
+| [open] | PIV additions: the vendor commands layered on `cardkit`'s `piv-model`, in a way that does not duplicate it (rung 5) | NIST SP 800-73-5 Part 2 §3 (`sp800-73pt2-5`, read; tables extract scrambled); `yubico:piv-extensions§Instructions` and `§GET METADATA` | none: not started |
 | [open] | An in-memory emulated device for rungs 2 to 5 that reports itself as emulated in its device information (rung 6) | `PLAN.md`, "What it must not do" | none: not started |
 | [open] | Safety rule as a test: enumeration and every read-only call send only commands the documents mark as not consuming a retry (rung 2 onward) | `PLAN.md`, "What it must not do" | none: not started |
 
@@ -34,6 +34,6 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 | # | Decision | Default until answered |
 |---|---|---|
 | D1 | Name: the owner chose `ykit` (renamed from `yubikeykit`, then `yubikit`); `ykit` was free on crates.io on 2026-12-20, while `yubikit` is taken there by Yubico, whose own libraries use that name; publish at all? | `publish = false` stays |
-| D2 | Which Yubico documents are the primary source, and are they imported into `primarysource` or pinned locally (candidates: `docs/sources.md`, "Located on Yubico's site") | nothing built until answered |
+| D2 | Which Yubico documents are the primary source, and are they imported into `primarysource` or pinned locally. Answered 2026-12-23: the eleven pages, in the `yubico` collection | answered |
 | D3 | Path dependency on `cardkit` for the APDU layer, or a copy of the few shapes | no dependency |
 | D4 | Is a real device ever opened by a test, and on which host | no: emulated device only |
