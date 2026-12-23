@@ -1,7 +1,7 @@
 # ybkit: YubiKey device protocols as typed, I/O-free Rust
 
-Status: **scaffolded 2026-12-20 at the owner's request; untiered and unsequenced.** Rung 1 (typed identifiers, with gaps) is
-built; no framing or I/O is. `ROADMAP.md` has the state of each obligation.
+Status: **scaffolded 2026-12-20 at the owner's request; untiered and unsequenced.** Rungs 1 to 3 (identifiers, management data, `OATH`
+framing) are built with gaps; no I/O is. `ROADMAP.md` has the state of each obligation.
 
 ## The idea
 

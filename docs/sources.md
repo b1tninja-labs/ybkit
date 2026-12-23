@@ -46,6 +46,23 @@ four main pages on 2026-12-23 and found no wrong number.
 - `ykdef` also defines OTP configuration flags (rung 4; their bytes are reused across hardware versions) and product
   identifiers up to the YubiKey 4. Neither is taken yet.
 
+## What rungs 2 and 3 took
+
+`management/read.rs` and `write.rs` from `config-reference` (Reading Information, Writing Information), widths partly
+from `set-device-info§Full command APDU info`. `oath/command.rs` and `response.rs` from `ykoath`, its instruction
+sections read again when the code was checked. `RFC 4226` Appendix D and the `T` column of `RFC 6238` Appendix B are
+the test vectors. Choices the documents do not settle:
+
+- The management total-length byte is read and written as not counting itself.
+- A tag-length-value length of 128 or more is refused: no document gives a longer form.
+- Capability fields stay two raw bytes, and the HOTP initial counter four: neither byte order is given.
+- A time-based challenge is `RFC 6238`'s `T`; `ykoath` does not say what the challenge holds.
+- The `PUT` property entry is a tag and a value with no length byte, as its table is laid out. Never checked against
+  a device.
+
+**Not built:** `VALIDATE` and `SET CODE` (so an applet protected by a code cannot be used yet), `DELETE`, `RESET`,
+`CALCULATE` over a password-derived key, and anything that sends a command.
+
 ## Open questions from the reading
 
 - **Management tags disagree.** `config-reference§Writing Information` gives `0x0c` as the tag for Enabled NFC

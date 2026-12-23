@@ -1,0 +1,89 @@
+//! Device information and configuration data, over invented messages.
+
+use ybkit::Error;
+use ybkit::management::read::DeviceInfo;
+use ybkit::management::write::WriteRequest;
+
+fn message(entries: &[u8]) -> Vec<u8> {
+    let mut out = vec![u8::try_from(entries.len()).unwrap()];
+    out.extend_from_slice(entries);
+    out
+}
+
+#[test]
+fn every_listed_entry_is_read() {
+    let data = message(&[
+        0x01, 2, 0x02, 0x3f, 0x02, 4, 0x00, 0x01, 0xe2, 0x40, 0x03, 2, 0x00, 0x3b, 0x04, 1, 0x03,
+        0x05, 3, 5, 4, 3, 0x06, 2, 0x01, 0x2c, 0x07, 1, 15, 0x08, 1, 0x80, 0x0a, 1, 1, 0x0d, 2,
+        0x02, 0x3b, 0x0e, 2, 0x00, 0x20, 0x7f, 1, 9,
+    ]);
+    let info = DeviceInfo::parse(&data).unwrap();
+    assert_eq!(info.serial, Some(123_456));
+    assert_eq!(info.supported_usb, Some([0x02, 0x3f]));
+    assert_eq!(info.enabled_usb, Some([0x00, 0x3b]));
+    assert_eq!(info.form_factor, Some(3));
+    assert_eq!(info.firmware, Some([5, 4, 3]));
+    assert_eq!(info.auto_eject_timeout, Some(300));
+    assert_eq!(info.challenge_response_timeout, Some(15));
+    assert_eq!(info.device_flags, Some(0x80));
+    assert_eq!(info.locked, Some(true));
+    assert_eq!(info.supported_nfc, Some([0x02, 0x3b]));
+    assert_eq!(info.enabled_nfc, Some([0x00, 0x20]));
+    assert_eq!(info.unknown, [(0x7f, vec![9])]);
+}
+
+#[test]
+fn malformed_answers_are_refused() {
+    let parse = |d: &[u8]| DeviceInfo::parse(d).unwrap_err();
+    assert_eq!(parse(&[]), Error::Truncated);
+    assert_eq!(
+        parse(&[4, 0x04, 1, 1]),
+        Error::WrongTotal {
+            declared: 4,
+            actual: 3
+        }
+    );
+    assert_eq!(parse(&message(&[0x02, 4, 0, 0])), Error::Truncated);
+    assert_eq!(parse(&message(&[0x02, 2, 0, 0])), Error::BadValue(0x02));
+    assert_eq!(parse(&message(&[0x0a, 1, 2])), Error::BadValue(0x0a));
+    assert_eq!(
+        parse(&message(&[0x04, 1, 1, 0x04, 1, 1])),
+        Error::DuplicateTag(0x04)
+    );
+}
+
+#[test]
+fn an_answer_need_not_carry_every_entry() {
+    let info = DeviceInfo::parse(&message(&[0x04, 1, 1])).unwrap();
+    assert_eq!(info.serial, None);
+    assert_eq!(info.locked, None);
+}
+
+#[test]
+fn a_write_sends_only_what_was_set() {
+    let request = WriteRequest {
+        auto_eject_timeout: Some(300),
+        device_flags: Some(0x40),
+        ..WriteRequest::default()
+    };
+    assert_eq!(
+        request.payload().unwrap(),
+        [7, 0x06, 2, 0x01, 0x2c, 0x08, 1, 0x40]
+    );
+    assert_eq!(WriteRequest::default().payload().unwrap(), [0]);
+}
+
+#[test]
+fn lock_codes_are_sent_but_never_shown() {
+    let request = WriteRequest {
+        unlock: Some([0x5a; 16]),
+        set_lock: Some([0xc3; 16]),
+        ..WriteRequest::default()
+    };
+    let payload = request.payload().unwrap();
+    assert_eq!(payload[..3], [36, 0x0b, 16]);
+    assert_eq!(payload[19..21], [0x0a, 16]);
+    let shown = format!("{request:?}");
+    assert!(shown.contains("redacted"));
+    assert!(!shown.contains("90") && !shown.contains("195"), "{shown}");
+}

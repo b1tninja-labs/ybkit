@@ -6,6 +6,9 @@
 
 use crate::codes::codes;
 
+pub mod read;
+pub mod write;
+
 /// `CCID`: `INS` that reads device information.
 pub const CCID_READ_INS: u8 = 0x1d;
 /// `CCID`: `INS` that writes device configuration.

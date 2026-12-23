@@ -2,6 +2,9 @@
 
 use crate::codes::codes;
 
+pub mod command;
+pub mod response;
+
 /// The applet identifier sent with `SELECT` (`ykoath§SELECT INSTRUCTION`).
 pub const AID: [u8; 7] = [0xa0, 0x00, 0x00, 0x05, 0x27, 0x21, 0x01];
 
