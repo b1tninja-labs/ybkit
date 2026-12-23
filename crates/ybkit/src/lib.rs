@@ -19,6 +19,6 @@ pub const fn name() -> &'static str {
 mod tests {
     #[test]
     fn name_is_the_package_name() {
-        assert_eq!(super::name(), "ykit");
+        assert_eq!(super::name(), "ybkit");
     }
 }

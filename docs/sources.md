@@ -1,6 +1,6 @@
 # Sources
 
-The sources for `ykit`. Rule: a row of `ROADMAP.md` names an obligation only where the source below was **read**;
+The sources for `ybkit`. Rule: a row of `ROADMAP.md` names an obligation only where the source below was **read**;
 otherwise it is `[open]` and names the source to read. "Located" means a search found it and nothing more was read.
 
 ## The `yubico` collection
@@ -30,7 +30,7 @@ with their columns intact; none was compared with the page in a browser.
 
 ## What rung 1 took
 
-Identifiers only, in `crates/ykit/src/`: `oath.rs` from `ykoath`; `piv.rs` from `piv-extensions`; `management.rs`
+Identifiers only, in `crates/ybkit/src/`: `oath.rs` from `ykoath`; `piv.rs` from `piv-extensions`; `management.rs`
 from `config-reference` (its two interface slots agree with `ykdef`); `otp.rs` from `ykdef`. **Not taken, because
 nothing read gives it:** the management and OTP applet identifiers, status words for PIV, management and OTP (the PIV
 page lists none; standard PIV words stay with `cardkit`), OTP configuration flags (rung 4, their bytes are reused across

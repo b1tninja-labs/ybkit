@@ -1,6 +1,6 @@
 //! The code tables, restated from the documents so that an edit to either side fails.
 
-use ykit::{management, oath, otp, piv};
+use ybkit::{management, oath, otp, piv};
 
 macro_rules! assert_codes {
     ($table:ty, [$($variant:ident = $code:literal),+ $(,)?]) => {{
