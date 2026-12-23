@@ -1,0 +1,176 @@
+//! The management interface: device information and configuration.
+//!
+//! Sources: `yubico:config-reference` (a reference guide, not a specification), cross-checked for the
+//! slot numbers against `yubico:ykdef`. The applet identifier of the management application was not
+//! in anything read, so it is not here.
+
+use crate::codes::codes;
+
+/// `CCID`: `INS` that reads device information.
+pub const CCID_READ_INS: u8 = 0x1d;
+/// `CCID`: `INS` that writes device configuration.
+pub const CCID_WRITE_INS: u8 = 0x1c;
+/// `OTP` interface: slot that reads device information.
+pub const OTP_READ_SLOT: u8 = 0x13;
+/// `OTP` interface: slot that writes device configuration.
+pub const OTP_WRITE_SLOT: u8 = 0x15;
+/// `FIDO` `HID` command that reads device information.
+pub const FIDO_READ_COMMAND: u8 = 0xc2;
+/// `FIDO` `HID` command that writes device configuration.
+pub const FIDO_WRITE_COMMAND: u8 = 0xc3;
+/// Length of the configuration lock.
+pub const LOCK_LENGTH: usize = 16;
+
+codes! {
+    /// Tags of the device-information response (`config-reference§Reading Information`).
+    InfoTag {
+        /// Applications the `USB` interface supports.
+        SupportedUsb = 0x01,
+        /// Serial number, four bytes big-endian.
+        Serial = 0x02,
+        /// Applications enabled on `USB`.
+        EnabledUsb = 0x03,
+        /// Form factor.
+        FormFactor = 0x04,
+        /// Firmware version, major, minor, build.
+        FirmwareVersion = 0x05,
+        /// Auto-eject timeout.
+        AutoEjectTimeout = 0x06,
+        /// Challenge-response timeout.
+        ChallengeResponseTimeout = 0x07,
+        /// Device flags.
+        DeviceFlags = 0x08,
+        /// Whether the configuration lock is set.
+        Locked = 0x0a,
+        /// Applications the `NFC` interface supports.
+        SupportedNfc = 0x0d,
+        /// Applications enabled on `NFC`.
+        EnabledNfc = 0x0e,
+    }
+}
+
+codes! {
+    /// Tags a configuration write may carry (`config-reference§Writing Information`).
+    ///
+    /// Enabled `NFC` capabilities and reboot are absent on purpose: the guide gives both `0x0c`,
+    /// while its reading section and the `SDK` manual give `0x0e` for `NFC`. See `docs/sources.md`.
+    WriteTag {
+        /// Applications to enable on `USB`.
+        EnabledUsb = 0x03,
+        /// Auto-eject timeout.
+        AutoEjectTimeout = 0x06,
+        /// Challenge-response timeout.
+        ChallengeResponseTimeout = 0x07,
+        /// Device flags.
+        DeviceFlags = 0x08,
+        /// A new configuration lock.
+        SetLock = 0x0a,
+        /// The current configuration lock.
+        Unlock = 0x0b,
+    }
+}
+
+/// One application bit of a capabilities value (`config-reference§List of Capabilities`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+pub enum Capability {
+    /// One-time passwords.
+    Otp = 0x0001,
+    /// `U2F`.
+    U2f = 0x0002,
+    /// The `CCID` interface; not settable.
+    Ccid = 0x0004,
+    /// `OpenPGP`.
+    OpenPgp = 0x0008,
+    /// `PIV`.
+    Piv = 0x0010,
+    /// `OATH`.
+    Oath = 0x0020,
+    /// `CTAP2`.
+    Ctap2 = 0x0200,
+}
+
+impl Capability {
+    /// Every application bit the guide names.
+    pub const ALL: &'static [Self] = &[
+        Self::Otp,
+        Self::U2f,
+        Self::Ccid,
+        Self::OpenPgp,
+        Self::Piv,
+        Self::Oath,
+        Self::Ctap2,
+    ];
+
+    /// The bit on the wire.
+    #[must_use]
+    pub const fn bit(self) -> u16 {
+        self as u16
+    }
+}
+
+codes! {
+    /// Device flag bits (`config-reference§Device Flags`).
+    DeviceFlag {
+        /// In `CCID`-only mode the button ejects and inserts the card.
+        Eject = 0x80,
+        /// Remote wake-up over `USB`.
+        RemoteWakeup = 0x40,
+    }
+}
+
+/// The body a form-factor byte names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormFactor {
+    /// Keychain, `USB-A`.
+    KeychainUsbA,
+    /// Nano, `USB-A`.
+    NanoUsbA,
+    /// Keychain, `USB-C`.
+    KeychainUsbC,
+    /// Nano, `USB-C`.
+    NanoUsbC,
+    /// Keychain, Lightning and `USB-C`.
+    KeychainLightningUsbC,
+    /// Bio, `USB-A`.
+    BioUsbA,
+    /// Bio, `USB-C`.
+    BioUsbC,
+}
+
+/// The product line a form-factor byte names (the last two since firmware 5.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Line {
+    /// A `YubiKey` of the standard line.
+    Standard,
+    /// A Security Key.
+    SecurityKey,
+    /// A `FIPS` `YubiKey`.
+    Fips,
+}
+
+/// Decode a form-factor byte (`config-reference§Form Factor`). `None` for "undefined" (zero) and for
+/// any byte the table does not list. A Bio key is listed under one byte for two lines and is reported
+/// as [`Line::Standard`].
+#[must_use]
+pub const fn form_factor(byte: u8) -> Option<(FormFactor, Line)> {
+    use FormFactor as F;
+    use Line::{Fips, SecurityKey, Standard};
+    Some(match byte {
+        0x01 => (F::KeychainUsbA, Standard),
+        0x02 => (F::NanoUsbA, Standard),
+        0x03 => (F::KeychainUsbC, Standard),
+        0x04 => (F::NanoUsbC, Standard),
+        0x05 => (F::KeychainLightningUsbC, Standard),
+        0x06 => (F::BioUsbA, Standard),
+        0x07 => (F::BioUsbC, Standard),
+        0x41 => (F::KeychainUsbA, SecurityKey),
+        0x43 => (F::KeychainUsbC, SecurityKey),
+        0x81 => (F::KeychainUsbA, Fips),
+        0x82 => (F::NanoUsbA, Fips),
+        0x83 => (F::KeychainUsbC, Fips),
+        0x84 => (F::NanoUsbC, Fips),
+        0x85 => (F::KeychainLightningUsbC, Fips),
+        _ => return None,
+    })
+}

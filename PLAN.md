@@ -1,7 +1,7 @@
 # ykit: YubiKey device protocols as typed, I/O-free Rust
 
-Status: **scaffolded 2026-12-20 at the owner's request; untiered and unsequenced; no behaviour built.** The Rust
-workspace and its gates exist; every obligation in `ROADMAP.md` is `[open]`.
+Status: **scaffolded 2026-12-20 at the owner's request; untiered and unsequenced.** Rung 1 (typed identifiers, with gaps) is
+built; no framing or I/O is. `ROADMAP.md` has the state of each obligation.
 
 ## The idea
 
@@ -32,9 +32,8 @@ layer is open decision D3 in `ROADMAP.md`; there is no dependency arrow today.
   caller must ask for by name.
 - **Return, log or persist secret material** (OATH secrets, slot keys, management keys, PINs).
 - **Claim a byte layout, command code, applet identifier, tag or status word from memory.** Each is read from Yubico's
-  published documentation (or the standard it extends) and cited in `docs/sources.md` in the same change. No Yubico
-  collection is served by `primarysource` today (`docs/sources.md`), so until one is, every row names its source as
-  unread.
+  published documentation (or the standard it extends) and cited in `docs/sources.md` in the same change. The `yubico`
+  collection of `primarysource` serves them; a part not yet read is named as unread.
 - **Pretend a software stand-in is hardware.** Any emulated device identifies itself as emulated.
 
 ## Ladder

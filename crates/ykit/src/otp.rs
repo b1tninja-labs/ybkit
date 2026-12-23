@@ -1,0 +1,63 @@
+//! The `OTP` interface. Source: `yubico:ykdef` (`ykdef.h`, source code from an archived repository,
+//! covering hardware up to the `YubiKey` 4).
+
+use crate::codes::codes;
+
+/// Yubico's `USB` vendor identifier.
+pub const USB_VENDOR_ID: u16 = 0x1050;
+/// Payload bytes in one frame.
+pub const FRAME_PAYLOAD_LENGTH: usize = 64;
+
+codes! {
+    /// The slot byte of a frame: what the frame asks for.
+    Slot {
+        /// Write configuration 1.
+        Config1 = 0x01,
+        /// Write configuration 2.
+        Config2 = 0x03,
+        /// Update configuration 1.
+        Update1 = 0x04,
+        /// Update configuration 2.
+        Update2 = 0x05,
+        /// Swap configurations 1 and 2.
+        Swap = 0x06,
+        /// Write the `NDEF` record of slot 1.
+        Ndef1 = 0x08,
+        /// Write the `NDEF` record of slot 2.
+        Ndef2 = 0x09,
+        /// Read the serial number.
+        DeviceSerial = 0x10,
+        /// Write the device configuration record.
+        DeviceConfig = 0x11,
+        /// Write the scan-code map.
+        ScanMap = 0x12,
+        /// Read device information.
+        DeviceInfo = 0x13,
+        /// Write device information.
+        SetDeviceInfo = 0x15,
+        /// Yubico `OTP` challenge to slot 1.
+        ChallengeOtp1 = 0x20,
+        /// Yubico `OTP` challenge to slot 2.
+        ChallengeOtp2 = 0x28,
+        /// `HMAC-SHA1` challenge to slot 1.
+        ChallengeHmac1 = 0x30,
+        /// `HMAC-SHA1` challenge to slot 2.
+        ChallengeHmac2 = 0x38,
+    }
+}
+
+codes! {
+    /// Bits of the touch-level field of the status block.
+    StatusBit {
+        /// Configuration 1 is valid (firmware 2.1).
+        Config1Valid = 0x01,
+        /// Configuration 2 is valid (firmware 2.1).
+        Config2Valid = 0x02,
+        /// Configuration 1 needs a touch (firmware 3.0).
+        Config1Touch = 0x04,
+        /// Configuration 2 needs a touch (firmware 3.0).
+        Config2Touch = 0x08,
+        /// The `LED` behaviour is inverted.
+        LedInverted = 0x10,
+    }
+}

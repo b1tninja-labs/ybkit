@@ -2,7 +2,7 @@
 
 Written 2026-12-20. `ykit` is a Rust workspace; `PLAN.md` holds the design and the ladder, `docs/sources.md` the
 sources and what was read. Rows are `Status | Obligation | Anchor | Test`, the grammar `projecthub sync` reads for Rust
-projects. Every row is `[open]` today: nothing is built. An anchor names `primarysource` sections that were read
+projects. No framing or I/O is built yet; rung 1 (the identifiers) has gaps. An anchor names `primarysource` sections that were read
 (`docs/sources.md`); "unread" means the source is named and must be read before the row can say what the obligation is.
 
 Status:
@@ -21,7 +21,7 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 |---|---|---|---|
 | [open] | Source import: Yubico's published developer documentation for the management, OTP, OATH and PIV interfaces is imported into a served collection or pinned locally, and the choice is recorded (rung 0) | `docs/sources.md`, "The `yubico` collection": imported 2026-12-23; a restarted MCP server has not been checked yet | none: review of `primarysource_collections` |
 | [open] | Spine: read each interface's document and write its title, version and what was read into `docs/sources.md`, then replace the "unread" anchors in this table with sections (rung 0) | `docs/sources.md`, "The `yubico` collection"; four pages are fetched with their outline only read | none: review |
-| [open] | Constants: interface, applet and tag identifiers and the status-word table, carried as typed values with names and checked against the documents (rung 1) | `yubico:ykoath§General Definitions`, `yubico:piv-extensions§Instructions`, `yubico:config-reference§Reading Information` | none: not started |
+| [open] | Constants: interface, applet and tag identifiers and the status-word table, carried as typed values with names and checked against the documents (rung 1) | `yubico:ykoath`, `yubico:piv-extensions`, `yubico:config-reference`, `yubico:ykdef`; gaps listed in `docs/sources.md`, "What rung 1 took" | `crates/ykit/tests/constants.rs` (9 tests pass, 2026-12-23; open until the gaps are read) |
 | [open] | Management interface: framing of the device-information read and the configuration write, kept apart so a read can never send a write (rung 2) | `yubico:config-reference§Reading Information` and `§Writing Information` (reference, not a specification; NFC tag conflict open in `docs/sources.md`) | none: not started |
 | [open] | OATH: applet selection, list, calculate and put framing over APDU shapes, with the RFC 4226 and RFC 6238 vectors as tests, found through `primarysource` `rfc_*` tools (rung 3) | RFC 4226 §5.3 and Appendix D, RFC 6238 Appendix B with verified erratum 2866 (read), via `primarysource`; `yubico:ykoath§SELECT INSTRUCTION` and `§LIST INSTRUCTION` (CALCULATE and PUT unread) | none: not started |
 | [open] | OTP interface: slot configuration and status report layout (rung 4) | `yubico:otp-commands§Status structure`, `yubico:otp-configure-slot§data-configuration-structure` (SDK manual; `ykdef` unread) | none: not started |
