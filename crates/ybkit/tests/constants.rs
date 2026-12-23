@@ -205,12 +205,14 @@ fn form_factors_follow_the_table() {
 
 #[test]
 fn otp_slots_agree_with_the_management_guide() {
+    assert_eq!(otp::AID, [0xa0, 0x00, 0x00, 0x05, 0x27, 0x20, 0x01, 0x01]);
     assert_eq!(otp::Slot::DeviceInfo.code(), management::OTP_READ_SLOT);
     assert_eq!(otp::Slot::SetDeviceInfo.code(), management::OTP_WRITE_SLOT);
     assert_codes!(
         otp::Slot,
         [
             Config1 = 0x01,
+            Nav = 0x02,
             Config2 = 0x03,
             Update1 = 0x04,
             Update2 = 0x05,

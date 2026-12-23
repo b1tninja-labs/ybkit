@@ -14,7 +14,7 @@ macro_rules! codes {
         }
 
         impl $name {
-            /// Every value the document lists.
+            /// Every value this table offers. A table that leaves one out says so.
             pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
 
             /// The byte on the wire.

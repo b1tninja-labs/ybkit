@@ -19,22 +19,32 @@ with their columns intact; none was compared with the page in a browser.
 | `ykoath` | specification | `44b94628c1a6` | the whole page |
 | `piv-extensions` | specification | `4a4936f9c832` | the whole page |
 | `config-reference` | reference | `e4775437c704` | Concepts, Reading Information, Writing Information |
-| `set-device-info` | sdk-manual | `0b971806ef12` | Full command APDU info |
+| `set-device-info` | sdk-manual | `0b971806ef12` | Full command APDU info, Response APDU info |
 | `otp-commands` | sdk-manual | `51d95dfb1ba4` | Status structure, Commands (a list of links) |
-| `otp-configure-slot` | sdk-manual | `ffdfd1f571ff` | Data: Configuration structure |
+| `otp-configure-slot` | sdk-manual | `ffdfd1f571ff` | Command APDU info, Data: Configuration structure, Response APDU info, Examples |
 | `ykdef` | source | `c0ca58a5c187` | the whole header |
-| `oath-commands` | sdk-manual | `797e93ac4ef2` | fetched; outline only |
+| `oath-commands` | sdk-manual | `797e93ac4ef2` | Types; the rest searched, not read |
 | `piv-commands` | sdk-manual | `2ec2d307d8df` | fetched; outline only |
 | `piv-attestation` | reference | `eba19cc5e671` | fetched; outline only |
-| `otp-read-status` | sdk-manual | `d1aea9a53d32` | fetched; outline only |
+| `otp-read-status` | sdk-manual | `d1aea9a53d32` | Command APDU info, Response APDU info, Examples |
 
 ## What rung 1 took
 
 Identifiers only, in `crates/ybkit/src/`: `oath.rs` from `ykoath`; `piv.rs` from `piv-extensions`; `management.rs`
-from `config-reference` (its two interface slots agree with `ykdef`); `otp.rs` from `ykdef`. **Not taken, because
-nothing read gives it:** the management and OTP applet identifiers, status words for PIV, management and OTP (the PIV
-page lists none; standard PIV words stay with `cardkit`), OTP configuration flags (rung 4, their bytes are reused across
-hardware versions), and product identifiers (`ykdef` stops at the YubiKey 4).
+from `config-reference` (its two interface slots agree with `ykdef`); `otp.rs` from `ykdef`, its applet identifier
+from the examples of `otp-read-status` and `otp-configure-slot`. An independent review compared the values with the
+four main pages on 2026-12-23 and found no wrong number.
+
+**Not taken:**
+
+- The management applet identifier: not in anything served that was read or searched. Yubico's `yubikit` source
+  documentation (`developers.yubico.com/yubikey-manager/API_Documentation/_modules/yubikit/core/smartcard.html`) is
+  located and not read; it is not in the collection.
+- Status words for PIV and for the management and OTP interfaces over their own instructions. The PIV specification
+  page lists none (standard PIV words stay with `cardkit`); the OTP manual shows only success. `set-device-info`
+  gives words for the older U2F path, which is not modelled.
+- `ykdef` also defines OTP configuration flags (rung 4; their bytes are reused across hardware versions) and product
+  identifiers up to the YubiKey 4. Neither is taken yet.
 
 ## Open questions from the reading
 
@@ -42,8 +52,12 @@ hardware versions), and product identifiers (`ykdef` stops at the YubiKey 4).
   Capabilities, and also as the tag for Reset. `config-reference§Reading Information` and
   `set-device-info§Full command APDU info` use `0x0e` for enabled NFC capabilities. Do not write either from this until
   a third source (Yubico's SDK source; `ykdef` predates these tags) settles it: it is a configuration write.
-- **OTP configuration** cannot be built from the manual alone: `otp-configure-slot` defers how to make a valid one to a
-  "TBD" page.
+- **OTP configuration.** `otp-configure-slot§Data: Configuration structure` omits `fixedSize`, so its fields total one
+  byte less than the length the same page sends. `ykdef`'s `config_st` has the field: build from `ykdef`. The CRC
+  algorithm, the byte order of multibyte fields and the HID feature-report framing are not given by anything read.
+- **The SDK manual disagrees with the OATH specification.** `oath-commands§Types` numbers HOTP and TOTP `0x01` and
+  `0x02`, `ykoath§TYPES` `0x10` and `0x20`; the manual's `SET CODE` key length also differs. The code follows the
+  specification. The manual adds a rename command (`0x05`) the specification does not have.
 - No versioned specification for the management or OTP interface was found, and no prose description of the OTP HID
   feature-report protocol.
 

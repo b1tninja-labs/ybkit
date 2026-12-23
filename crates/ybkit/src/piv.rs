@@ -29,6 +29,16 @@ codes! {
     }
 }
 
+/// `P1` of [`Instruction::SetManagementKey`].
+pub const SET_MANAGEMENT_KEY_P1: u8 = 0xff;
+/// `P2` of it: the new key needs no touch.
+pub const SET_MANAGEMENT_KEY_P2_NO_TOUCH: u8 = 0xff;
+/// `P2` of it: the new key needs a touch.
+pub const SET_MANAGEMENT_KEY_P2_TOUCH: u8 = 0xfe;
+/// The algorithm byte its data starts with.
+pub const SET_MANAGEMENT_KEY_ALGORITHM: u8 = 0x03;
+/// The key length its data gives, in bytes.
+pub const MANAGEMENT_KEY_LENGTH: usize = 24;
 /// `P1` that makes [`Instruction::MoveOrDeleteKey`] a delete.
 pub const DELETE_KEY_P1: u8 = 0xff;
 /// `TLV` tag that sets the `PIN` policy on generate and import.

@@ -14,6 +14,10 @@ pub const SELECT_P1: u8 = 0x04;
 pub const RESET_P1: u8 = 0xde;
 /// `P2` of the reset command.
 pub const RESET_P2: u8 = 0xad;
+/// `P2` of `CALCULATE` and `CALCULATE ALL` for a full response.
+pub const FULL_RESPONSE_P2: u8 = 0x00;
+/// `P2` of `CALCULATE` and `CALCULATE ALL` for a truncated response.
+pub const TRUNCATED_RESPONSE_P2: u8 = 0x01;
 
 codes! {
     /// `INS` bytes (`ykoath§Instructions`).

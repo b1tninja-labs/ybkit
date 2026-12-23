@@ -1,8 +1,11 @@
 //! The `OTP` interface. Source: `yubico:ykdef` (`ykdef.h`, source code from an archived repository,
-//! covering hardware up to the `YubiKey` 4).
+//! covering hardware up to the `YubiKey` 4); the applet identifier is from the examples in
+//! `yubico:otp-read-status` and `yubico:otp-configure-slot` (`SDK` manual).
 
 use crate::codes::codes;
 
+/// The applet identifier the manual's examples `SELECT` over `CCID`.
+pub const AID: [u8; 8] = [0xa0, 0x00, 0x00, 0x05, 0x27, 0x20, 0x01, 0x01];
 /// Yubico's `USB` vendor identifier.
 pub const USB_VENDOR_ID: u16 = 0x1050;
 /// Payload bytes in one frame.
@@ -13,6 +16,8 @@ codes! {
     Slot {
         /// Write configuration 1.
         Config1 = 0x01,
+        /// Navigation; first-generation hardware only.
+        Nav = 0x02,
         /// Write configuration 2.
         Config2 = 0x03,
         /// Update configuration 1.
