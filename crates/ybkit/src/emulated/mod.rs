@@ -1,8 +1,9 @@
-//! An in-memory `YubiKey` that is **not** one, for tests: management device information and `OATH`.
+//! An in-memory `YubiKey` that is **not** one, for tests: management device information, `OATH`,
+//! the `OTP` status and slot configuration, and Yubico's `PIV` commands.
 //!
-//! It takes [`Command`](crate::oath::command::Command) values and answers with data and a status
-//! word, as `yubico:ykoath`, `yubico:config-reference` and `yubico:set-device-info` describe. There
-//! is no I/O and no cryptography; the caller supplies the `HMAC`.
+//! It takes [`Command`](crate::Command) values and answers with data and a status word, as the
+//! Yubico pages named in each of its modules describe. There is no I/O and no cryptography; the
+//! caller supplies the `HMAC`, and no certificate or signature is made.
 //!
 //! It reports itself as emulated without inventing protocol bytes: the `OATH` `SELECT` name, a free
 //! identifier, is [`NAME`], and the device information gives form factor `0x00`, the documented
@@ -17,8 +18,11 @@ use crate::oath::Algorithm;
 
 mod management;
 mod oath;
+mod otp;
+mod piv;
 
 pub use management::Settings;
+pub use piv::PivAccess;
 
 /// The name the `OATH` applet of an emulated device answers `SELECT` with.
 pub const NAME: &[u8] = b"ybkit-emulated";
@@ -82,12 +86,38 @@ pub enum Refusal {
     Truncation,
     /// A `PUT` whose name, type, hash, properties or key the specification does not allow for.
     Credential,
-    /// A `PUT` that needs newer firmware than the device reports.
+    /// A command or option the pages do not give to the reported firmware.
     Firmware,
     /// A length of 128 or more, which no document gives a form for.
     Length,
     /// The caller's `HMAC` returned a length that cannot be answered with.
     Hmac,
+    /// A `PIV` command without the authentication it is given.
+    Authentication,
+    /// `PIV` `GET VERSION`: the layout of the answer is not given.
+    Version,
+    /// `PIV` `ATTEST`: no certificate is made.
+    Certificate,
+    /// `PIV` `GET METADATA`: the widths and codes of its values are not given.
+    Metadata,
+    /// `PIV` `GET SERIAL` on a device with no serial number set.
+    Serial,
+    /// A `PIV` `RESET` while `PIN` and `PUK` are not both blocked.
+    NotBlocked,
+    /// A `PIV` slot the command cannot name.
+    Slot,
+    /// A `PIV` move or delete from a slot with no key.
+    EmptySlot,
+    /// A `PIV` move onto a key: what happens to it is not given.
+    Occupied,
+    /// `PIV` import data that is not one key with known policies.
+    Key,
+    /// An `OTP` configuration whose effect is not given.
+    Configuration,
+    /// Writing an `OTP` slot that has an access code: how to present it is not given.
+    AccessCode,
+    /// The `OTP` sequence number is at its largest, and what follows is not given.
+    Sequence,
 }
 
 impl fmt::Display for Refusal {
@@ -103,6 +133,8 @@ impl std::error::Error for Refusal {}
 pub struct State {
     settings: Settings,
     credentials: Vec<oath::Credential>,
+    otp: otp::Otp,
+    piv: piv::Piv,
 }
 
 impl fmt::Debug for State {
@@ -110,6 +142,8 @@ impl fmt::Debug for State {
         f.debug_struct("State")
             .field("settings", &self.settings)
             .field("credentials", &self.credentials.len())
+            .field("otp", &self.otp)
+            .field("piv", &self.piv)
             .finish()
     }
 }
@@ -118,6 +152,7 @@ impl fmt::Debug for State {
 pub struct Emulated<H> {
     state: State,
     selected: bool,
+    piv_access: PivAccess,
     hmac: H,
 }
 
@@ -131,14 +166,17 @@ impl<H> fmt::Debug for Emulated<H> {
 }
 
 impl<H: Fn(Algorithm, &[u8], &[u8]) -> Vec<u8>> Emulated<H> {
-    /// A device with no credentials and no code.
-    pub const fn new(settings: Settings, hmac: H) -> Self {
+    /// A device with no credentials, no code, no `PIV` keys and empty `OTP` slots.
+    pub fn new(settings: Settings, hmac: H) -> Self {
         Self {
             state: State {
                 settings,
                 credentials: Vec::new(),
+                otp: otp::Otp::default(),
+                piv: piv::Piv::default(),
             },
             selected: false,
+            piv_access: PivAccess::default(),
             hmac,
         }
     }

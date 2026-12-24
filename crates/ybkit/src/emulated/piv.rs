@@ -1,0 +1,254 @@
+//! Yubico's `PIV` commands on the emulated device (`yubico:piv-extensions`, and
+//! `yubico:piv-attestation§Implementation` for what a reset keeps).
+//!
+//! Standard `PIV` is not emulated, so the caller states what it would have established: see
+//! [`PivAccess`] and [`Emulated::block_pin_and_puk`]. No key material is kept, only which slots
+//! hold a key. The pages list no status words, so there is only success.
+
+use std::collections::BTreeSet;
+
+use super::{Emulated, Refusal, Response, SUCCESS};
+use crate::Command;
+use crate::piv::{
+    DELETE_KEY_P1, ImportTag, Instruction, MANAGEMENT_KEY_LENGTH, PIN_POLICY_TAG, PinPolicy,
+    SET_MANAGEMENT_KEY_ALGORITHM, SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_NO_TOUCH,
+    SET_MANAGEMENT_KEY_P2_TOUCH, SLOT_ATTESTATION, SLOT_MANAGEMENT_KEY, SLOT_PIN, SLOT_PUK,
+    TOUCH_POLICY_TAG, TouchPolicy,
+};
+
+/// What standard `PIV` would have established in this session. Nothing is checked: the caller
+/// says so.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PivAccess {
+    /// The management key has authenticated.
+    pub management_key: bool,
+    /// The `PIN` has been verified.
+    pub pin: bool,
+}
+
+/// What the `PIV` application keeps.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Piv {
+    keys: BTreeSet<u8>,
+    management_key_changed: bool,
+    management_key_touch: bool,
+    /// `None` until set: no page gives the default counts.
+    retries: Option<(u8, u8)>,
+    blocked: bool,
+}
+
+/// Refuse a reference the page gives to something other than a key.
+const fn key_slot(slot: u8) -> Result<u8, Refusal> {
+    match slot {
+        SLOT_PIN | SLOT_PUK | SLOT_MANAGEMENT_KEY | DELETE_KEY_P1 => Err(Refusal::Slot),
+        _ => Ok(slot),
+    }
+}
+
+/// One entry, with the length forms `crate::piv` infers for its commands.
+fn entry<'a>(data: &mut &'a [u8]) -> Result<(u8, &'a [u8]), Refusal> {
+    let (tag, length, rest) = match *data {
+        [tag, short @ 0..=0x7f, rest @ ..] => (*tag, usize::from(*short), rest),
+        [tag, 0x81, low, rest @ ..] => (*tag, usize::from(*low), rest),
+        [tag, 0x82, high, low, rest @ ..] => {
+            (*tag, usize::from(u16::from_be_bytes([*high, *low])), rest)
+        }
+        _ => return Err(Refusal::Key),
+    };
+    let (value, rest) = rest.split_at_checked(length).ok_or(Refusal::Key)?;
+    *data = rest;
+    Ok((tag, value))
+}
+
+/// Check the data of an import: all five `RSA` values or the `EC` scalar, and the policies.
+fn check_import(mut data: &[u8], firmware: [u8; 3]) -> Result<(), Refusal> {
+    const RSA: [u8; 5] = [
+        ImportTag::P.code(),
+        ImportTag::Q.code(),
+        ImportTag::Dp.code(),
+        ImportTag::Dq.code(),
+        ImportTag::Qinv.code(),
+    ];
+    let has_policies = matches!(firmware[0], 4 | 5);
+    let mut seen = BTreeSet::new();
+    while !data.is_empty() {
+        let (tag, value) = entry(&mut data)?;
+        if value.is_empty() || !seen.insert(tag) {
+            return Err(Refusal::Key);
+        }
+        if tag == PIN_POLICY_TAG || tag == TOUCH_POLICY_TAG {
+            let &[code] = value else {
+                return Err(Refusal::Key);
+            };
+            if !has_policies {
+                return Err(Refusal::Firmware);
+            }
+            if tag == PIN_POLICY_TAG {
+                PinPolicy::from_code(code).ok_or(Refusal::Key)?;
+            } else if TouchPolicy::from_code(code).ok_or(Refusal::Key)? == TouchPolicy::Cached
+                && firmware < [4, 3, 0]
+            {
+                return Err(Refusal::Firmware);
+            }
+        } else if ImportTag::from_code(tag).is_none() {
+            return Err(Refusal::Key);
+        }
+    }
+    seen.remove(&PIN_POLICY_TAG);
+    seen.remove(&TOUCH_POLICY_TAG);
+    if seen.iter().eq(&RSA) || seen.iter().eq(&[ImportTag::S.code()]) {
+        Ok(())
+    } else {
+        Err(Refusal::Key)
+    }
+}
+
+impl<H> Emulated<H> {
+    /// State what standard `PIV` authentication has established.
+    pub const fn set_piv_access(&mut self, access: PivAccess) {
+        self.piv_access = access;
+    }
+
+    /// Stand in for the failed standard `PIV` tries that block both `PIN` and `PUK`.
+    pub const fn block_pin_and_puk(&mut self) {
+        self.state.piv.blocked = true;
+    }
+
+    /// Answer one of Yubico's commands to the `PIV` application. Selecting it is standard `PIV`,
+    /// so calling this is addressing it. Success is `0x9000`, which `piv-extensions` does not
+    /// state.
+    ///
+    /// # Errors
+    ///
+    /// Where nothing read says what a device does; see [`Refusal`]. Nothing changes then.
+    pub fn piv(&mut self, command: &Command) -> Result<Response, Refusal> {
+        if command.cla != 0 {
+            return Err(Refusal::Form);
+        }
+        let instruction =
+            Instruction::from_code(command.ins).ok_or(Refusal::Instruction(command.ins))?;
+        let data = match instruction {
+            Instruction::SetManagementKey => self.set_management_key(command)?,
+            Instruction::ImportAsymmetricKey => self.import_key(command)?,
+            Instruction::GetVersion => return Err(Refusal::Version),
+            Instruction::Reset => self.reset(command)?,
+            Instruction::SetPinRetries => self.set_pin_retries(command)?,
+            Instruction::Attest => return Err(Refusal::Certificate),
+            Instruction::GetSerial => self.serial(command)?,
+            Instruction::GetMetadata => return Err(Refusal::Metadata),
+            Instruction::MoveOrDeleteKey => self.move_or_delete(command)?,
+        };
+        Ok(Response::new(data, SUCCESS))
+    }
+
+    const fn management_authenticated(&self) -> Result<(), Refusal> {
+        if self.piv_access.management_key {
+            Ok(())
+        } else {
+            Err(Refusal::Authentication)
+        }
+    }
+
+    fn set_management_key(&mut self, command: &Command) -> Result<Vec<u8>, Refusal> {
+        let touch = match (command.p1, command.p2) {
+            (SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_NO_TOUCH) => false,
+            (SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_TOUCH) => true,
+            _ => return Err(Refusal::Form),
+        };
+        let head = [SET_MANAGEMENT_KEY_ALGORITHM, SLOT_MANAGEMENT_KEY, 24];
+        if command.data.len() != head.len() + MANAGEMENT_KEY_LENGTH
+            || !command.data.starts_with(&head)
+        {
+            return Err(Refusal::Form);
+        }
+        self.management_authenticated()?;
+        if touch && !matches!(self.state.settings.firmware[0], 4 | 5) {
+            return Err(Refusal::Firmware);
+        }
+        self.state.piv.management_key_changed = true;
+        self.state.piv.management_key_touch = touch;
+        Ok(Vec::new())
+    }
+
+    fn import_key(&mut self, command: &Command) -> Result<Vec<u8>, Refusal> {
+        self.management_authenticated()?;
+        let slot = key_slot(command.p2)?;
+        check_import(&command.data, self.state.settings.firmware)?;
+        self.state.piv.keys.insert(slot);
+        Ok(Vec::new())
+    }
+
+    fn reset(&mut self, command: &Command) -> Result<Vec<u8>, Refusal> {
+        if (command.p1, command.p2) != (0, 0) || !command.data.is_empty() {
+            return Err(Refusal::Form);
+        }
+        if !self.state.piv.blocked {
+            return Err(Refusal::NotBlocked);
+        }
+        let attestation = self.state.piv.keys.contains(&SLOT_ATTESTATION);
+        self.state.piv = Piv::default();
+        if attestation {
+            self.state.piv.keys.insert(SLOT_ATTESTATION);
+        }
+        self.piv_access = PivAccess::default();
+        Ok(Vec::new())
+    }
+
+    fn set_pin_retries(&mut self, command: &Command) -> Result<Vec<u8>, Refusal> {
+        if command.p1 == 0 || command.p2 == 0 || !command.data.is_empty() {
+            return Err(Refusal::Form);
+        }
+        self.management_authenticated()?;
+        if !self.piv_access.pin {
+            return Err(Refusal::Authentication);
+        }
+        self.state.piv.retries = Some((command.p1, command.p2));
+        self.state.piv.blocked = false;
+        // The verified `PIN` has been replaced by the default.
+        self.piv_access.pin = false;
+        Ok(Vec::new())
+    }
+
+    fn serial(&self, command: &Command) -> Result<Vec<u8>, Refusal> {
+        if (command.p1, command.p2) != (0, 0) || !command.data.is_empty() {
+            return Err(Refusal::Form);
+        }
+        if self.state.settings.firmware[0] != 5 {
+            return Err(Refusal::Firmware);
+        }
+        let serial = self.state.settings.serial.ok_or(Refusal::Serial)?;
+        Ok(serial.to_be_bytes().to_vec())
+    }
+
+    /// The page does not say these need authentication. Requiring it is the cautious choice.
+    fn move_or_delete(&mut self, command: &Command) -> Result<Vec<u8>, Refusal> {
+        if !command.data.is_empty() {
+            return Err(Refusal::Form);
+        }
+        self.management_authenticated()?;
+        let [major, minor, _] = self.state.settings.firmware;
+        if major != 5 || minor < 7 {
+            return Err(Refusal::Firmware);
+        }
+        let from = key_slot(command.p2)?;
+        let to = if command.p1 == DELETE_KEY_P1 {
+            None
+        } else {
+            let to = key_slot(command.p1)?;
+            if from == SLOT_ATTESTATION || to == SLOT_ATTESTATION || from == to {
+                return Err(Refusal::Slot);
+            }
+            Some(to)
+        };
+        if !self.state.piv.keys.contains(&from) {
+            return Err(Refusal::EmptySlot);
+        }
+        if let Some(to) = to
+            && !self.state.piv.keys.insert(to)
+        {
+            return Err(Refusal::Occupied);
+        }
+        self.state.piv.keys.remove(&from);
+        Ok(Vec::new())
+    }
+}
