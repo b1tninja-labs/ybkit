@@ -173,6 +173,12 @@ fn firmware_limits() {
     for command in &attestation {
         assert_eq!(old.openpgp(command), Err(Refusal::Firmware), "{command:?}");
     }
+    // The same without the password, so firmware is checked first.
+    old.set_openpgp_access(OpenPgpAccess::default());
+    for command in &attestation {
+        assert_eq!(old.openpgp(command), Err(Refusal::Firmware), "{command:?}");
+    }
+    old.set_openpgp_access(OpenPgpAccess { pw3: true });
     let sign = TouchTarget::Signature;
     ok(
         &mut old,
@@ -184,7 +190,15 @@ fn firmware_limits() {
         let set = openpgp::set_touch_policy(sign, policy);
         assert_eq!(first.openpgp(&set), Err(Refusal::Firmware));
     }
-    ok(&mut first, &attestation[3]);
+    // The certificate slots start at 5.2.3; the flag of the attestation key does not.
+    for command in &attestation[1..4] {
+        assert_eq!(
+            first.openpgp(command),
+            Err(Refusal::Firmware),
+            "{command:?}"
+        );
+    }
+    ok(&mut first, &attestation[5]);
     let mut caching = with_firmware([5, 2, 3]);
     ok(
         &mut caching,

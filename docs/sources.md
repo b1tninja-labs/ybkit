@@ -114,7 +114,11 @@ status word. No factory reset is emulated. Assumed, because no page states it:
 - A slot with no certificate answers empty (as in the §7.2.7 example), and a fresh device has none.
 - All four user interaction flags start disabled; §4.4.2 gives that default, not one for `D9`.
 - The second byte of a flag is `0x20`, a button; no other is accepted.
-- `SELECT DATA`, the `FC` object and `D9` need firmware 5.2, touch caching 5.2.3. `D6` to `D8` have no limit.
+- `D9` needs firmware 5.2. `SELECT DATA` and the `FC` object need 5.2.3, which is what `openpgp-enhancements` says of
+  the certificate slots; `pgp-attestation` dates attestation to 5.2, and the later one is taken. Touch caching needs
+  5.2.3. `D6` to `D8` have no limit.
+- The attestation template's own slot is not selectable: `openpgp-enhancements` says "index 4", and §7.2.5 defines only
+  `00` to `02`, so what `P1` that is stays unsettled.
 - A selected later occurrence is kept until another object is read or written; after that the read is refused.
 - Selecting the application again keeps `PW3`, and `PIV` and `OATH` do not deselect it.
 

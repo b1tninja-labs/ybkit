@@ -17,6 +17,9 @@ use crate::openpgp::{
     TouchPolicy, TouchTarget,
 };
 
+/// The first firmware with a certificate slot for each key and for the attestation template
+/// (`openpgp-enhancements`). `pgp-attestation` dates attestation to 5.2; the later one is taken.
+const SLOTS_FIRMWARE: [u8; 3] = [5, 2, 3];
 /// Attestation, and with it its certificate, its flag and the statement's slot.
 const ATTESTATION_FIRMWARE: [u8; 3] = [5, 2, 0];
 const CACHING_FIRMWARE: [u8; 3] = [5, 2, 3];
@@ -161,7 +164,7 @@ impl<H> Emulated<H> {
         .into_iter()
         .find(|&key| *command == openpgp::select_certificate(key))
         .ok_or(Refusal::Form)?;
-        self.since(ATTESTATION_FIRMWARE)?;
+        self.since(SLOTS_FIRMWARE)?;
         self.openpgp_pointer = Some(Pointer::At(key.certificate_occurrence()));
         Ok(answer(Vec::new()))
     }
@@ -186,7 +189,7 @@ impl<H> Emulated<H> {
             return Ok(answer(certificate.clone()));
         }
         let data = if *command == openpgp::get_attestation_certificate() {
-            self.since(ATTESTATION_FIRMWARE)?;
+            self.since(SLOTS_FIRMWARE)?;
             let replaced = self.state.openpgp.attestation_certificate.as_ref();
             replaced.ok_or(Refusal::Certificate)?.clone()
         } else {
@@ -215,10 +218,11 @@ impl<H> Emulated<H> {
             if command.data.is_empty() || command.data.len() > MAX_CERTIFICATE_LENGTH {
                 return Err(Refusal::Form);
             }
+            // Firmware first: a device without the object does not get as far as the password.
+            self.since(SLOTS_FIRMWARE)?;
             if !self.openpgp_access.pw3 {
                 return Ok(Response::status(SECURITY_STATUS_NOT_SATISFIED));
             }
-            self.since(ATTESTATION_FIRMWARE)?;
             self.state.openpgp.attestation_certificate = Some(command.data.clone());
         } else {
             let target = TouchTarget::from_code(command.p2).ok_or(Refusal::Form)?;
@@ -229,11 +233,11 @@ impl<H> Emulated<H> {
             if *command != openpgp::set_touch_policy(target, policy) {
                 return Err(Refusal::Form);
             }
-            if !self.openpgp_access.pw3 {
-                return Ok(Response::status(SECURITY_STATUS_NOT_SATISFIED));
-            }
             if target == TouchTarget::Attestation {
                 self.since(ATTESTATION_FIRMWARE)?;
+            }
+            if !self.openpgp_access.pw3 {
+                return Ok(Response::status(SECURITY_STATUS_NOT_SATISFIED));
             }
             if matches!(policy, TouchPolicy::Cached | TouchPolicy::PermanentCached) {
                 self.since(CACHING_FIRMWARE)?;
