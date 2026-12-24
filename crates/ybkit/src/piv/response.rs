@@ -33,7 +33,7 @@ pub fn parse_metadata(mut data: &[u8]) -> Result<Metadata, Error> {
     let mut metadata = Metadata::default();
     while !data.is_empty() {
         let (tag, value) = ber::next(&mut data)?;
-        let field = match MetadataTag::from_code(tag).ok_or(Error::BadValue(tag))? {
+        let field = match MetadataTag::from_code(tag).ok_or(Error::UnknownTag(tag))? {
             MetadataTag::Algorithm => &mut metadata.algorithm,
             MetadataTag::Policy => &mut metadata.policy,
             MetadataTag::Origin => &mut metadata.origin,

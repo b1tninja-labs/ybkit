@@ -2,7 +2,7 @@
 
 Written 2026-12-20. `ybkit` is a Rust workspace; `PLAN.md` holds the design and the ladder, `docs/sources.md` the
 sources and what was read. Rows are `Status | Obligation | Anchor | Test`, the grammar `projecthub sync` reads for Rust
-projects. No I/O is built; rungs 1 to 5 have code and gaps. An anchor names `primarysource` sections that were read
+projects. No I/O is built; rungs 1 to 6 have code and gaps. An anchor names `primarysource` sections that were read
 (`docs/sources.md`); "unread" means the source is named and must be read before the row can say what the obligation is.
 
 Status:
@@ -26,8 +26,8 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 | [open] | OATH: applet selection, list, calculate and put framing over APDU shapes, with the RFC 4226 and RFC 6238 vectors as tests, found through `primarysource` `rfc_*` tools (rung 3) | RFC 4226 §5.3 and Appendix D, RFC 6238 Appendix B with verified erratum 2866 (read), via `primarysource`; `yubico:ykoath`, read whole | `crates/ybkit/tests/oath.rs` (15 tests pass, 2026-12-23; open: of RFC 6238 only the time steps, its codes need an HMAC) |
 | [open] | OTP interface: slot configuration and status report layout (rung 4) | `yubico:otp-commands§Status structure`, `yubico:otp-configure-slot§data-configuration-structure` (SDK manual, omits a field) and `yubico:ykdef`; CRC and HID report framing unread | `crates/ybkit/tests/otp.rs` (7 tests pass, 2026-12-23; open: no CRC, no HID framing) |
 | [open] | PIV additions: the vendor commands layered on `cardkit`'s `piv-model`, in a way that does not duplicate it (rung 5) | NIST SP 800-73-5 Part 2 §3 (`sp800-73pt2-5`, read; tables extract scrambled); `yubico:piv-extensions§Instructions` and `§GET METADATA` | `crates/ybkit/tests/piv.rs` (10 tests pass, 2026-12-23; open: no `GET VERSION` or certificate parser; long length forms inferred) |
-| [open] | An in-memory emulated device for rungs 2 to 5 that reports itself as emulated in its device information (rung 6) | `PLAN.md`, "What it must not do" | none: not started |
-| [open] | Safety rule as a test: enumeration and every read-only call send only commands the documents mark as not consuming a retry (rung 2 onward) | `PLAN.md`, "What it must not do" | none: not started |
+| [open] | An in-memory emulated device for rungs 2 to 5 that reports itself as emulated in its device information (rung 6) | `PLAN.md`, "What it must not do" | `crates/ybkit/tests/emulated.rs` (7 tests pass, 2026-12-23; open: management and `OATH` only) |
+| [open] | Safety rule as a test: enumeration and every read-only call send only commands the documents mark as not consuming a retry (rung 2 onward) | `PLAN.md`, "What it must not do" | `crates/ybkit/tests/emulated.rs` (reads change no emulated state; open: nothing checks a real caller) |
 
 ## Open decisions (owner)
 

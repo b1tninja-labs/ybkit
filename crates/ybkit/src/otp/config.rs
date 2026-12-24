@@ -78,6 +78,8 @@ codes! {
     ConfigFlag {
         /// Send the reference string before the data.
         SendReference = 0x01,
+        /// Allow a local update of a static password (`YubiKey` 2 and later).
+        ManualUpdate = 0x80,
     }
 }
 

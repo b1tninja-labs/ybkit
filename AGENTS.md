@@ -25,7 +25,7 @@ Run these from this directory; all four must pass before a change is done.
 
 `PLAN.md` is the design and the ladder, `ROADMAP.md` the obligation matrix and the open owner decisions, `docs/sources.md`
 the sources and what was read. Scaffolded 2026-12-20 at the owner's request. Yubico's pages are in the `yubico`
-collection of `primarysource`; rungs 1 to 5 are built, with gaps, and no I/O
+collection of `primarysource`; rungs 1 to 6 are built, with gaps, and no I/O
 (`ROADMAP.md`).
 
 - Clean room: build from specifications served by `primarysource`. If one is not served, find where the standard is

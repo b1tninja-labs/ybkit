@@ -25,7 +25,7 @@ with their columns intact; none was compared with the page in a browser.
 | `ykdef` | source | `c0ca58a5c187` | the whole header |
 | `oath-commands` | sdk-manual | `797e93ac4ef2` | Types; the rest searched, not read |
 | `piv-commands` | sdk-manual | `2ec2d307d8df` | fetched; outline only |
-| `piv-attestation` | reference | `eba19cc5e671` | fetched; outline only |
+| `piv-attestation` | reference | `eba19cc5e671` | Implementation and the other subsections |
 | `otp-read-status` | sdk-manual | `d1aea9a53d32` | Command APDU info, Response APDU info, Examples |
 
 ## What rung 1 took
@@ -76,6 +76,28 @@ may not work on current keys.
 Yubico's entries use those forms is an inference; the page gives none. Set-management-key data is read as
 `03 9b 18` then the key. Metadata values stay raw and an unlisted tag is refused. `GET VERSION` and the attestation
 certificate are not parsed.
+
+## What rung 6 took
+
+`emulated/` from `ykoath` and `config-reference`. It takes `ybkit::Command` values and answers with data and a status
+word. It says it is emulated in its `SELECT` name (`ybkit-emulated`) and an undefined form factor (`0x00`). Assumed,
+because no page states it: the `CCID` management read takes zero `CLA`, `P1` and `P2` and answers `0x9000`. Where a
+page does not say how a device behaves, it refuses with no status word. Keys are not protected by any code: `SET CODE`
+is refused.
+
+## Gaps, searched 2026-12-23
+
+Found by a search of served collections and Yubico documentation pages; no implementation source was opened. The
+pages under `docs.yubico.com/yesdk/users-manual/` are **not served and not read**, only seen through a web summary, so
+nothing from them is in the code.
+
+| Gap | Where it appears to be answered |
+|---|---|
+| Management applet identifier | `sdk-programming-guide/bio-mpe.html` (in an example) |
+| OTP `CRC` | algorithm in `iso:13239@2002§4.2.5` (served); `application-otp/yubico-otp.html` uses it for the OTP string; that frames use it is inference |
+| OTP `HID` report framing | not found on a current page; `usb:device-class-definition-hid-111§7.2` is only the generic requests |
+| `NFC` write tag | still open: `0x0e` is confirmed for reading only |
+| `PIV` status words | per-command pages linked from `piv-commands` |
 
 ## Open questions from the reading
 

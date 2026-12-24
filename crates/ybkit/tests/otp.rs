@@ -94,6 +94,10 @@ fn flag_bits() {
     assert_eq!(ext, [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80]);
     let ticket: Vec<u8> = TicketFlag::ALL.iter().map(|f| f.code()).collect();
     assert_eq!(ticket, [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x80]);
-    assert_eq!(ConfigFlag::ALL, [ConfigFlag::SendReference]);
+    assert_eq!(
+        ConfigFlag::ALL,
+        [ConfigFlag::SendReference, ConfigFlag::ManualUpdate]
+    );
+    assert_eq!(ConfigFlag::ManualUpdate.code(), 0x80);
     assert_eq!(ConfigFlag::SendReference.code(), 0x01);
 }

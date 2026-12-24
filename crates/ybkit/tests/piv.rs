@@ -132,7 +132,7 @@ fn malformed_metadata_is_refused() {
         (&[0x04, 0x81], Error::Truncated),
         (&[0x04, 0x80], Error::UnsupportedLength(0x80)),
         (&[0x04, 0x83, 0, 0, 1, 0], Error::UnsupportedLength(0x83)),
-        (&[0x07, 0], Error::BadValue(0x07)),
+        (&[0x07, 0], Error::UnknownTag(0x07)),
         (&[0x01, 0, 0x01, 0], Error::DuplicateTag(0x01)),
     ] {
         assert_eq!(response::parse_metadata(data), Err(error), "{data:02x?}");

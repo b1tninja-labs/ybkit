@@ -2,10 +2,12 @@
 //!
 //! Today: the identifiers each interface uses, management device information and configuration data,
 //! `OATH` commands and responses, `OTP` status and slot configuration,
-//! and Yubico's `PIV` commands. No I/O. Every module names the `primarysource` pages its values were read from; `docs/sources.md` records them.
+//! Yubico's `PIV` commands, and an emulated device for management and `OATH`.
+//! No I/O. Every module names the `primarysource` pages its values were read from; `docs/sources.md` records them.
 
 mod codes;
 mod command;
+pub mod emulated;
 mod error;
 pub mod management;
 pub mod oath;
