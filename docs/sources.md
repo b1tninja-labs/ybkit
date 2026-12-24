@@ -94,10 +94,21 @@ and `CALCULATE ALL` are whole unless the caller sets a split size, then end in `
 Any slot byte the page does not give to something else is taken as a key slot. Slot writes over `CCID` are accepted up
 to firmware 5: the manual says they are disabled "after 5.x", and its own example writes on 5.3.
 
+## What the OpenPGP module took
+
+On 2026-12-23 (pages stamped 2026-12-24, UTC) the owner had the `gnupg` collection and the newer `yubico` pages
+fetched. Read: `yubico:pgp-attestation` (`77da864a47a8`) and `yubico:openpgp-enhancements` (`d700f8246781`) whole;
+`gnupg:openpgp-card` version 3.4 (`2d2652a2bd69`) §4.2.1, §4.4.3.6, §7.2.1, §7.2.5, §7.2.6, §7.2.8, and the user
+interaction flag rows of §4.4.1 and §4.4.2. No terms were read for the GnuPG documents.
+
+Not built: `VERIFY` and the other standard commands, the `KDF`, algorithm attributes, import and generation of the
+attestation key, parsing a statement certificate, and emulation. No status words are listed by the Yubico pages.
+
 ## Gaps, searched 2026-12-23
 
-Found by a search of served collections and Yubico documentation pages; no implementation source was opened. The
-pages under `docs.yubico.com/yesdk/users-manual/` are **not served and not read**, only seen through a web summary, so
+Found by a search of served collections and Yubico documentation pages; no implementation source was opened. Some
+of the pages below have since been fetched into the `yubico` collection and are still unread. At the time of the search
+the pages under `docs.yubico.com/yesdk/users-manual/` are **not served and not read**, only seen through a web summary, so
 nothing from them is in the code.
 
 | Gap | Where it appears to be answered |
