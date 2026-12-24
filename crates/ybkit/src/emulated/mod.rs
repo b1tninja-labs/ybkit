@@ -1,5 +1,5 @@
 //! An in-memory `YubiKey` that is **not** one, for tests: management device information, `OATH`,
-//! the `OTP` status and slot configuration, and Yubico's `PIV` commands.
+//! the `OTP` status and slot configuration, and Yubico's `PIV` commands and `OpenPGP` additions.
 //!
 //! It takes [`Command`](crate::Command) values and answers with data and a status word, as the
 //! Yubico pages named in each of its modules describe. There is no I/O and no cryptography; the
@@ -19,10 +19,12 @@ use crate::oath::Algorithm;
 
 mod management;
 mod oath;
+mod openpgp;
 mod otp;
 mod piv;
 
 pub use management::Settings;
+pub use openpgp::OpenPgpAccess;
 pub use piv::PivAccess;
 
 /// The name the `OATH` applet of an emulated device answers `SELECT` with.
@@ -67,7 +69,7 @@ pub enum Refusal {
     Form,
     /// An instruction not emulated.
     Instruction(u8),
-    /// An `OATH` command before `SELECT`.
+    /// An `OATH` or `OpenPGP` command before `SELECT`.
     NotSelected,
     /// A management configuration write.
     ManagementWrite,
@@ -97,7 +99,8 @@ pub enum Refusal {
     Authentication,
     /// `PIV` `GET VERSION`: the layout of the answer is not given.
     Version,
-    /// `PIV` `ATTEST`: no certificate is made.
+    /// `PIV` or `OpenPGP` attestation, or reading the factory `OpenPGP` attestation certificate:
+    /// no certificate is made.
     Certificate,
     /// `PIV` `GET METADATA`: the widths and codes of its values are not given.
     Metadata,
@@ -117,6 +120,11 @@ pub enum Refusal {
     AccessCode,
     /// The `OTP` sequence number is at its largest, and what follows is not given.
     Sequence,
+    /// Writing a permanent `OpenPGP` touch policy: the write aborts, with no status word given.
+    Permanent,
+    /// Reading a cardholder certificate after another object was accessed: nothing read says
+    /// whether a later occurrence stays selected.
+    Pointer,
 }
 
 impl fmt::Display for Refusal {
@@ -134,6 +142,7 @@ pub struct State {
     credentials: Vec<oath::Credential>,
     otp: otp::Otp,
     piv: piv::Piv,
+    openpgp: openpgp::OpenPgp,
 }
 
 impl fmt::Debug for State {
@@ -143,6 +152,7 @@ impl fmt::Debug for State {
             .field("credentials", &self.credentials.len())
             .field("otp", &self.otp)
             .field("piv", &self.piv)
+            .field("openpgp", &self.openpgp)
             .finish()
     }
 }
@@ -154,6 +164,9 @@ pub struct Emulated<H> {
     split: Option<NonZeroUsize>,
     pending: Vec<u8>,
     piv_access: PivAccess,
+    openpgp_access: OpenPgpAccess,
+    /// `None` until the application is selected.
+    openpgp_pointer: Option<openpgp::Pointer>,
     hmac: H,
 }
 
@@ -167,7 +180,8 @@ impl<H> fmt::Debug for Emulated<H> {
 }
 
 impl<H: Fn(Algorithm, &[u8], &[u8]) -> Vec<u8>> Emulated<H> {
-    /// A device with no credentials, no code, no `PIV` keys and empty `OTP` slots.
+    /// A device with no credentials, no code, no `PIV` keys beyond the attestation key, empty
+    /// `OTP` slots and no `OpenPGP` cardholder certificates.
     pub fn new(settings: Settings, hmac: H) -> Self {
         Self {
             state: State {
@@ -175,11 +189,14 @@ impl<H: Fn(Algorithm, &[u8], &[u8]) -> Vec<u8>> Emulated<H> {
                 credentials: Vec::new(),
                 otp: otp::Otp::default(),
                 piv: piv::Piv::default(),
+                openpgp: openpgp::OpenPgp::default(),
             },
             selected: false,
             split: None,
             pending: Vec::new(),
             piv_access: PivAccess::default(),
+            openpgp_access: OpenPgpAccess::default(),
+            openpgp_pointer: None,
             hmac,
         }
     }

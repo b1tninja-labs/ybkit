@@ -101,7 +101,22 @@ interaction flag rows of §4.4.1 and §4.4.2. Neither Yubico page says which `PI
 before the attestation instruction. No terms were read for the GnuPG documents.
 
 Not built: `VERIFY` and the other standard commands, the `KDF`, algorithm attributes, import and generation of the
-attestation key, parsing a statement certificate, and emulation. No status words are listed by the Yubico pages.
+attestation key, and parsing a statement certificate. No status words are listed by the Yubico pages.
+
+**Emulated after** (`emulated/openpgp.rs`), with `gnupg:openpgp-card` §4.4.3.6, §7.2 and §7.9 also read. Attestation is
+refused and writes no statement; reading the factory attestation certificate is refused, since the device has none; a
+certificate put in its place is read back. `VERIFY` is stated by the caller, and so is a stored cardholder certificate.
+A write without `PW3` answers `0x6982` (§7.9, "PW not checked (command not allowed)"), which the Yubico pages do not
+repeat. A write to a permanent policy (`02`, and `04` taken to be the same) is refused: §4.4.2 says it aborts, with no
+status word. No factory reset is emulated. Assumed, because no page states it:
+
+- `SELECT` answers no data (§7.2.1 allows it) and `0x9000`; other commands are refused before it.
+- A slot with no certificate answers empty (as in the §7.2.7 example), and a fresh device has none.
+- All four user interaction flags start disabled; §4.4.2 gives that default, not one for `D9`.
+- The second byte of a flag is `0x20`, a button; no other is accepted.
+- `SELECT DATA`, the `FC` object and `D9` need firmware 5.2, touch caching 5.2.3. `D6` to `D8` have no limit.
+- A selected later occurrence is kept until another object is read or written; after that the read is refused.
+- Selecting the application again keeps `PW3`, and `PIV` and `OATH` do not deselect it.
 
 ## Gaps, searched 2026-12-23
 

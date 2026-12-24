@@ -7,10 +7,10 @@ use super::{
 use crate::Command;
 use crate::Error;
 
-const SELECT: u8 = 0xa4;
-const SELECT_DATA: u8 = 0xa5;
-const GET_DATA: u8 = 0xca;
-const PUT_DATA: u8 = 0xda;
+pub(crate) const SELECT: u8 = 0xa4;
+pub(crate) const SELECT_DATA: u8 = 0xa5;
+pub(crate) const GET_DATA: u8 = 0xca;
+pub(crate) const PUT_DATA: u8 = 0xda;
 /// The cardholder certificate, tag `7F21`.
 const CERTIFICATE: [u8; 2] = [0x7f, 0x21];
 
