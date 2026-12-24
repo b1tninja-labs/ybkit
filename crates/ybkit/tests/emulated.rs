@@ -17,9 +17,14 @@ const KEY: [u8; 20] = [0xee; 20];
 
 type Hmac = fn(Algorithm, &[u8], &[u8]) -> Vec<u8>;
 
-fn hmac(_: Algorithm, key: &[u8], _: &[u8]) -> Vec<u8> {
+/// The vector for its own hash and counter; for anything else, bytes that show what was asked.
+fn hmac(algorithm: Algorithm, key: &[u8], message: &[u8]) -> Vec<u8> {
     assert_eq!(key, KEY);
-    MAC.to_vec()
+    if (algorithm, message) == (Algorithm::HmacSha1, &[0; 8]) {
+        MAC.to_vec()
+    } else {
+        [&[algorithm.code()], message].concat()
+    }
 }
 
 fn device() -> Emulated<Hmac> {
@@ -251,5 +256,41 @@ fn keys_are_never_shown() {
     assert!(
         !shown.contains("238") && !shown.contains("ee, ee"),
         "{shown}"
+    );
+}
+
+#[test]
+fn the_hmac_gets_the_challenge_and_the_credentials_hash() {
+    let mut device = filled();
+    put(
+        &mut device,
+        &Credential {
+            algorithm: Algorithm::HmacSha256,
+            ..credential(b"s")
+        },
+    );
+    let ask = command::calculate(b"s", &[9, 8], Form::Full).unwrap();
+    let code = response::parse_calculate(&ok(&mut device, &ask)).unwrap();
+    assert_eq!(code.bytes, [Algorithm::HmacSha256.code(), 9, 8]);
+}
+
+#[test]
+fn a_split_answer_needs_send_remaining() {
+    let mut whole = filled();
+    let expected = ok(&mut whole, &command::list());
+
+    let mut device = filled().split_answers(std::num::NonZeroUsize::new(5).unwrap());
+    let mut answer = device.oath(&command::list()).unwrap();
+    assert_eq!(answer.status, 0x6100);
+    let mut data = answer.data.clone();
+    while answer.status == 0x6100 {
+        answer = device.oath(&command::send_remaining()).unwrap();
+        data.extend_from_slice(&answer.data);
+    }
+    assert_eq!(answer.status, 0x9000);
+    assert_eq!(data, expected);
+    assert_eq!(
+        device.oath(&command::send_remaining()),
+        Err(Refusal::SendRemaining)
     );
 }

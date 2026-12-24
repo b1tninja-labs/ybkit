@@ -13,6 +13,7 @@ use crate::{Error, tlv};
 const NO_SUCH_OBJECT: u16 = 0x6984;
 const AUTH_NOT_ENABLED: u16 = 0x6984;
 const WRONG_SYNTAX: u16 = 0x6a80;
+const MORE_DATA: u16 = 0x6100;
 
 /// A stored credential. It holds a key, so it has no `Debug`. The `HOTP` initial counter is not
 /// kept, since no counter-based code is calculated.
@@ -138,10 +139,31 @@ impl<H: Fn(Algorithm, &[u8], &[u8]) -> Vec<u8>> Emulated<H> {
     /// Where nothing read says what a device does; see [`Refusal`]. Nothing changes then.
     pub fn oath(&mut self, command: &Command) -> Result<Response, Refusal> {
         match self.answer(command) {
-            Ok(data) => Ok(Response::new(data, SUCCESS)),
+            Ok(data) => Ok(self.part(command.ins, data)),
             Err(Stop::Status(status)) => Ok(Response::status(status)),
             Err(Stop::Refused(refusal)) => Err(refusal),
         }
+    }
+
+    /// The first part of `data`, keeping the rest for `SEND REMAINING`.
+    fn part(&mut self, ins: u8, mut data: Vec<u8>) -> Response {
+        let splits = [
+            Instruction::List,
+            Instruction::CalculateAll,
+            Instruction::SendRemaining,
+        ]
+        .iter()
+        .any(|i| i.code() == ins);
+        self.pending = match self.split {
+            Some(limit) if splits && data.len() > limit.get() => data.split_off(limit.get()),
+            _ => Vec::new(),
+        };
+        let status = if self.pending.is_empty() {
+            SUCCESS
+        } else {
+            MORE_DATA
+        };
+        Response::new(data, status)
     }
 
     fn answer(&mut self, command: &Command) -> Result<Vec<u8>, Stop> {
@@ -191,7 +213,13 @@ impl<H: Fn(Algorithm, &[u8], &[u8]) -> Vec<u8>> Emulated<H> {
                 Err(Stop::Status(AUTH_NOT_ENABLED))
             }
             Instruction::SetCode => Err(Refusal::SetCode.into()),
-            Instruction::SendRemaining => Err(Refusal::SendRemaining.into()),
+            Instruction::SendRemaining => {
+                parameters(command, 0, 0)?;
+                if !command.data.is_empty() || self.pending.is_empty() {
+                    return Err(Refusal::SendRemaining.into());
+                }
+                Ok(std::mem::take(&mut self.pending))
+            }
         }
     }
 

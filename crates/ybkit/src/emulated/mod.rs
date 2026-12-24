@@ -13,6 +13,7 @@
 //! word, and nothing changes.
 
 use std::fmt;
+use std::num::NonZeroUsize;
 
 use crate::oath::Algorithm;
 
@@ -72,7 +73,7 @@ pub enum Refusal {
     ManagementWrite,
     /// `SET CODE`.
     SetCode,
-    /// `SEND REMAINING`: every answer here is sent whole.
+    /// `SEND REMAINING` with nothing left to send.
     SendRemaining,
     /// `CALCULATE` of a counter-based credential: how the counter moves is not given.
     HotpCalculate,
@@ -152,6 +153,8 @@ impl fmt::Debug for State {
 pub struct Emulated<H> {
     state: State,
     selected: bool,
+    split: Option<NonZeroUsize>,
+    pending: Vec<u8>,
     piv_access: PivAccess,
     hmac: H,
 }
@@ -176,9 +179,21 @@ impl<H: Fn(Algorithm, &[u8], &[u8]) -> Vec<u8>> Emulated<H> {
                 piv: piv::Piv::default(),
             },
             selected: false,
+            split: None,
+            pending: Vec::new(),
             piv_access: PivAccess::default(),
             hmac,
         }
+    }
+
+    /// Send `LIST` and `CALCULATE ALL` answers at most `limit` bytes at a time, ending each part but
+    /// the last with `0x6100`, for `SEND REMAINING` to fetch the rest. The specification gives
+    /// `61xx` but neither the size that splits an answer nor a meaning for `xx`, so both are chosen
+    /// here. Without this, answers are whole, which a real device's long answers are not.
+    #[must_use]
+    pub const fn split_answers(mut self, limit: NonZeroUsize) -> Self {
+        self.split = Some(limit);
+        self
     }
 
     /// What the device keeps, to compare before and after a call.

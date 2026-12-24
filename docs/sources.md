@@ -85,6 +85,13 @@ because no page states it: the `CCID` management read takes zero `CLA`, `P1` and
 page does not say how a device behaves, it refuses with no status word. Keys are not protected by any code: `SET CODE`
 is refused.
 
+Added with rung 2 to 5 coverage (`piv/` and `otp/` in the emulator, from `piv-extensions`, `ykdef` and the `OTP`
+pages). Assumed, because no page states it: `PIV` success is `0x9000`; move and delete need management
+authentication; `81`/`82` lengths and any import algorithm byte are accepted; `OTP` status bits sit in the first touch
+byte (from the manual's examples); the sequence number steps by one; the configuration `CRC` is not checked. `LIST`
+and `CALCULATE ALL` are whole unless the caller sets a split size, then end in `0x6100`: the size and the meaning of
+`xx` are chosen. A new command drops an unfetched remainder.
+
 ## Gaps, searched 2026-12-23
 
 Found by a search of served collections and Yubico documentation pages; no implementation source was opened. The
