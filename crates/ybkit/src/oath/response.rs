@@ -17,6 +17,22 @@ pub struct Selected {
     pub algorithm: Option<u8>,
 }
 
+/// The answer to `VALIDATE`. `Debug` shows the length of the response, never its bytes.
+///
+/// The applet is not authenticated until the caller has compared `response` with its own `HMAC`
+/// of the challenge it sent.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Validated {
+    /// The applet's response to the caller's challenge.
+    pub response: Vec<u8>,
+}
+
+impl std::fmt::Debug for Validated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Validated({} bytes)", self.response.len())
+    }
+}
+
 /// One credential in a `LIST` answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
@@ -131,6 +147,21 @@ pub fn parse_select(mut data: &[u8]) -> Result<Selected, Error> {
         name,
         challenge,
         algorithm,
+    })
+}
+
+/// Read a `VALIDATE` answer.
+///
+/// # Errors
+///
+/// When the data is not exactly one non-empty response entry.
+pub fn parse_validate(mut data: &[u8]) -> Result<Validated, Error> {
+    let response = tlv::expect(&mut data, Tag::Response.code())?;
+    if response.is_empty() || !data.is_empty() {
+        return Err(Error::BadValue(Tag::Response.code()));
+    }
+    Ok(Validated {
+        response: response.to_vec(),
     })
 }
 

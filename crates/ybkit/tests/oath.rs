@@ -174,3 +174,96 @@ fn calculate_answers() {
     assert!(matches!(&all[2].1, Outcome::Calculated(c) if !c.truncated && c.bytes == [1]));
     assert!(response::parse_calculate_all(&[0x71, 1, b'a']).is_err());
 }
+
+#[test]
+fn validate_frames_response_then_challenge() {
+    let command = command::validate(&[0xee; 3], &[0xdd; 2]).unwrap();
+    assert_eq!(
+        (command.cla, command.ins, command.p1, command.p2),
+        (0, 0xa3, 0, 0)
+    );
+    assert_eq!(
+        command.data,
+        [0x75, 3, 0xee, 0xee, 0xee, 0x74, 2, 0xdd, 0xdd]
+    );
+    assert_eq!(format!("{command:?}"), "Command(00 a3 00 00, 9 bytes)");
+    assert_eq!(
+        command::validate(&[0; 128], &[]).unwrap_err(),
+        Error::UnsupportedLength(128)
+    );
+}
+
+#[test]
+fn validate_answers() {
+    let answer = response::parse_validate(&[0x75, 2, 0xee, 0xee]).unwrap();
+    assert_eq!(answer.response, [0xee, 0xee]);
+    assert_eq!(format!("{answer:?}"), "Validated(2 bytes)");
+    assert_eq!(response::parse_validate(&[]), Err(Error::Truncated));
+    assert_eq!(
+        response::parse_validate(&[0x75, 2, 1]),
+        Err(Error::Truncated)
+    );
+    assert_eq!(
+        response::parse_validate(&[0x75, 0]),
+        Err(Error::BadValue(0x75))
+    );
+    assert_eq!(
+        response::parse_validate(&[0x75, 1, 1, 0]),
+        Err(Error::BadValue(0x75))
+    );
+    assert_eq!(
+        response::parse_validate(&[0x76, 1, 1]),
+        Err(Error::UnexpectedTag {
+            expected: 0x75,
+            found: 0x76
+        })
+    );
+}
+
+#[test]
+fn set_code_frames_key_challenge_and_response() {
+    let command =
+        command::set_code(Algorithm::HmacSha256, &[0xee; 16], &[0xdd; 8], &[0xcc; 32]).unwrap();
+    assert_eq!(
+        (command.cla, command.ins, command.p1, command.p2),
+        (0, 0x03, 0, 0)
+    );
+    let mut expected = vec![0x73, 17, 0x02];
+    expected.extend([0xee; 16]);
+    expected.extend([0x74, 8]);
+    expected.extend([0xdd; 8]);
+    expected.extend([0x75, 32]);
+    expected.extend([0xcc; 32]);
+    assert_eq!(command.data, expected);
+    assert_eq!(format!("{command:?}"), "Command(00 03 00 00, 63 bytes)");
+}
+
+#[test]
+fn removing_the_code_sends_an_empty_key() {
+    let command = command::remove_code();
+    assert_eq!(
+        (command.cla, command.ins, command.p1, command.p2),
+        (0, 0x03, 0, 0)
+    );
+    assert_eq!(command.data, [0x73, 0]);
+}
+
+#[test]
+fn delete_and_reset() {
+    let delete = command::delete(b"ab").unwrap();
+    assert_eq!(
+        (delete.cla, delete.ins, delete.p1, delete.p2),
+        (0, 0x02, 0, 0)
+    );
+    assert_eq!(delete.data, [0x71, 2, b'a', b'b']);
+    assert_eq!(
+        command::delete(&[b'a'; 65]).unwrap_err(),
+        Error::NameTooLong(65)
+    );
+    let reset = command::reset();
+    assert_eq!(
+        (reset.cla, reset.ins, reset.p1, reset.p2),
+        (0, 0x04, 0xde, 0xad)
+    );
+    assert_eq!(reset.data.len(), 0);
+}
