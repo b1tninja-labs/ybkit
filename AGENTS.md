@@ -28,6 +28,9 @@ the sources and what was read. Scaffolded 2026-12-20 at the owner's request. Yub
 collection of `primarysource`; rungs 1 to 5 are built, with gaps, and no I/O
 (`ROADMAP.md`).
 
+- Clean room: build from specifications served by `primarysource`. If one is not served, find where the standard is
+  defined and add it there as a collection. Do not read implementation source code to fill a gap; downloading source
+  is a last resort the owner approves.
 - No layout, tag, applet identifier, command code or status word from memory. Read it, cite it in `docs/sources.md`.
 - Never open a real device in a test or a tool without the owner naming it; never send a command that can consume a PIN
   or PUK retry, write a slot, change a management key or reset an applet.
