@@ -105,6 +105,9 @@ fn flag_bits() {
 /// The page's own check: a passcode followed by its checksum leaves a fixed residual.
 #[test]
 fn a_checksum_appended_leaves_the_residual() {
+    // The register starts at all ones, so over nothing the sum to be complemented is all ones.
+    // The residual alone would hold for any starting value.
+    assert_eq!(ybkit::otp::checksum(&[]), 0xffff);
     for data in [
         &[][..],
         &[0x00; 14],

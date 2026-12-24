@@ -1,7 +1,7 @@
 //! Yubico's additions to `PIV`. Source: `yubico:piv-extensions`, read whole.
 //!
-//! Standard `PIV` commands and status words are not here: they belong to `cardkit`, and the
-//! Yubico page lists no status words of its own.
+//! Standard `PIV` commands and status words are not here: they belong to `cardkit`. The two
+//! status words below are the ones Yubico's per-command pages give for its own commands.
 
 mod ber;
 pub mod command;

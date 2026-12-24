@@ -31,8 +31,8 @@ pub fn select() -> Command {
 }
 
 /// Make the card write an attestation statement for `key`, **overwriting** that key's cardholder
-/// certificate. The key must have been generated on the device, and `PW1` verified as for using it
-/// is the caller's business. The answer has no data.
+/// certificate. The key must have been generated on the device. The pages read name no `PIN` for
+/// this; any verification is the caller's business. The answer has no data.
 #[must_use]
 pub fn attest(key: AttestedKey) -> Command {
     command(ATTEST_CLA, ATTEST_INS, key.p1(), 0x00, &[])

@@ -37,9 +37,7 @@ four main pages on 2026-12-23 and found no wrong number.
 
 **Not taken:**
 
-- The management applet identifier: not in anything served that was read or searched. Yubico's `yubikit` source
-  documentation (`developers.yubico.com/yubikey-manager/API_Documentation/_modules/yubikit/core/smartcard.html`) is
-  located and not read; it is not in the collection.
+- The management applet identifier was not served then; it is now taken (see "Gaps").
 - Status words for PIV and for the management and OTP interfaces over their own instructions. The PIV specification
   page lists none (standard PIV words stay with `cardkit`); the OTP manual shows only success. `set-device-info`
   gives words for the older U2F path, which is not modelled.
@@ -99,7 +97,8 @@ to firmware 5: the manual says they are disabled "after 5.x", and its own exampl
 On 2026-12-23 (pages stamped 2026-12-24, UTC) the owner had the `gnupg` collection and the newer `yubico` pages
 fetched. Read: `yubico:pgp-attestation` (`77da864a47a8`) and `yubico:openpgp-enhancements` (`d700f8246781`) whole;
 `gnupg:openpgp-card` version 3.4 (`2d2652a2bd69`) §4.2.1, §4.4.3.6, §7.2.1, §7.2.5, §7.2.6, §7.2.8, and the user
-interaction flag rows of §4.4.1 and §4.4.2. No terms were read for the GnuPG documents.
+interaction flag rows of §4.4.1 and §4.4.2. Neither Yubico page says which `PIN`, if any, must be verified
+before the attestation instruction. No terms were read for the GnuPG documents.
 
 Not built: `VERIFY` and the other standard commands, the `KDF`, algorithm attributes, import and generation of the
 attestation key, parsing a statement certificate, and emulation. No status words are listed by the Yubico pages.
