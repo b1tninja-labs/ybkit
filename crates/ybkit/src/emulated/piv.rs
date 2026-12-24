@@ -27,7 +27,7 @@ pub struct PivAccess {
 }
 
 /// What the `PIV` application keeps.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Piv {
     keys: BTreeSet<u8>,
     management_key_changed: bool,
@@ -35,6 +35,19 @@ pub(super) struct Piv {
     /// `None` until set: no page gives the default counts.
     retries: Option<(u8, u8)>,
     blocked: bool,
+}
+
+impl Default for Piv {
+    /// As delivered: only the pre-loaded attestation key.
+    fn default() -> Self {
+        Self {
+            keys: BTreeSet::from([SLOT_ATTESTATION]),
+            management_key_changed: false,
+            management_key_touch: false,
+            retries: None,
+            blocked: false,
+        }
+    }
 }
 
 /// Refuse a reference the page gives to something other than a key.
@@ -112,6 +125,7 @@ impl<H> Emulated<H> {
     /// Stand in for the failed standard `PIV` tries that block both `PIN` and `PUK`.
     pub const fn block_pin_and_puk(&mut self) {
         self.state.piv.blocked = true;
+        self.piv_access.pin = false;
     }
 
     /// Answer one of Yubico's commands to the `PIV` application. Selecting it is standard `PIV`,
@@ -187,8 +201,8 @@ impl<H> Emulated<H> {
         }
         let attestation = self.state.piv.keys.contains(&SLOT_ATTESTATION);
         self.state.piv = Piv::default();
-        if attestation {
-            self.state.piv.keys.insert(SLOT_ATTESTATION);
+        if !attestation {
+            self.state.piv.keys.remove(&SLOT_ATTESTATION);
         }
         self.piv_access = PivAccess::default();
         Ok(Vec::new())
@@ -199,11 +213,10 @@ impl<H> Emulated<H> {
             return Err(Refusal::Form);
         }
         self.management_authenticated()?;
-        if !self.piv_access.pin {
+        if !self.piv_access.pin || self.state.piv.blocked {
             return Err(Refusal::Authentication);
         }
         self.state.piv.retries = Some((command.p1, command.p2));
-        self.state.piv.blocked = false;
         // The verified `PIN` has been replaced by the default.
         self.piv_access.pin = false;
         Ok(Vec::new())

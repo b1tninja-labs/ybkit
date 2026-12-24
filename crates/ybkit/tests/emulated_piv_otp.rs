@@ -155,12 +155,62 @@ fn pin_retries_and_the_management_key_change_state() {
     piv(&mut device, &command::set_management_key(&[0xee; 24], true));
     assert_ne!(*device.state(), before);
 
-    device.block_pin_and_puk();
     piv(&mut device, &command::set_pin_retries(5, 6));
-    assert_eq!(device.piv(&command::reset()), Err(Refusal::NotBlocked));
     // The `PIN` went back to its default, so it is no longer verified.
     let again = command::set_pin_retries(5, 6);
     assert_eq!(device.piv(&again), Err(Refusal::Authentication));
+}
+
+#[test]
+fn a_blocked_pin_is_not_a_verified_one() {
+    let mut device = device();
+    device.block_pin_and_puk();
+    let retries = command::set_pin_retries(3, 3);
+    assert_eq!(device.piv(&retries), Err(Refusal::Authentication));
+    device.set_piv_access(ALL_ACCESS);
+    assert_eq!(device.piv(&retries), Err(Refusal::Authentication));
+    piv(&mut device, &command::reset());
+}
+
+#[test]
+fn the_attestation_key_is_there_from_the_start_and_stays_deleted() {
+    let mut fresh = device();
+    piv(&mut fresh, &command::delete_key(0xf9));
+    fresh.block_pin_and_puk();
+    piv(&mut fresh, &command::reset());
+    fresh.set_piv_access(ALL_ACCESS);
+    assert_eq!(
+        fresh.piv(&command::delete_key(0xf9)),
+        Err(Refusal::EmptySlot)
+    );
+}
+
+#[test]
+fn otp_flags_and_valid_bits_follow_the_hardware_version() {
+    let flagged = |ext_flags, ticket_flags, config_flags| {
+        let config = SlotConfig {
+            ext_flags,
+            ticket_flags,
+            config_flags,
+            ..config(0)
+        };
+        write(ConfigSlot::One, &config)
+    };
+    for (firmware, command) in [
+        ([1, 0, 0], flagged(1, 0, 0)),
+        ([1, 0, 0], flagged(0, 0, 0x80)),
+        ([2, 0, 0], flagged(0, 0x40, 0)),
+        ([2, 1, 0], flagged(0, 0x40, 0x22)),
+    ] {
+        let mut device = with_firmware(firmware);
+        assert_eq!(device.otp(&command), Err(Refusal::Firmware), "{firmware:?}");
+    }
+    let mut first = with_firmware([1, 0, 0]);
+    let status = otp(&mut first, &flagged(0, 0, 0));
+    assert_eq!((status.sequence, status.touch_level), (1, [0, 0]));
+    let mut later = with_firmware([2, 2, 0]);
+    let status = otp(&mut later, &flagged(0, 0x40, 0x22));
+    assert_eq!(status.touch_level, [1, 0]);
 }
 
 #[test]

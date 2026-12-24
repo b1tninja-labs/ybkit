@@ -294,3 +294,16 @@ fn a_split_answer_needs_send_remaining() {
         Err(Refusal::SendRemaining)
     );
 }
+
+#[test]
+fn only_long_answers_are_split_and_a_new_command_drops_the_rest() {
+    let mut device = filled().split_answers(std::num::NonZeroUsize::new(5).unwrap());
+    assert_eq!(device.oath(&command::select()).unwrap().status, 0x9000);
+    assert_eq!(device.oath(&command::list()).unwrap().status, 0x6100);
+    let missing = command::delete(b"x").unwrap();
+    assert_eq!(device.oath(&missing).unwrap().status, 0x6984);
+    assert_eq!(
+        device.oath(&command::send_remaining()),
+        Err(Refusal::SendRemaining)
+    );
+}

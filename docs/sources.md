@@ -91,6 +91,8 @@ authentication; `81`/`82` lengths and any import algorithm byte are accepted; `O
 byte (from the manual's examples); the sequence number steps by one; the configuration `CRC` is not checked. `LIST`
 and `CALCULATE ALL` are whole unless the caller sets a split size, then end in `0x6100`: the size and the meaning of
 `xx` are chosen. A new command drops an unfetched remainder.
+Any slot byte the page does not give to something else is taken as a key slot. Slot writes over `CCID` are accepted up
+to firmware 5: the manual says they are disabled "after 5.x", and its own example writes on 5.3.
 
 ## Gaps, searched 2026-12-23
 

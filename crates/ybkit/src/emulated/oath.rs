@@ -139,8 +139,15 @@ impl<H: Fn(Algorithm, &[u8], &[u8]) -> Vec<u8>> Emulated<H> {
     /// Where nothing read says what a device does; see [`Refusal`]. Nothing changes then.
     pub fn oath(&mut self, command: &Command) -> Result<Response, Refusal> {
         match self.answer(command) {
+            Ok(data) if (command.ins, command.p1) == (SELECT_INS, SELECT_P1) => {
+                self.pending.clear();
+                Ok(Response::new(data, SUCCESS))
+            }
             Ok(data) => Ok(self.part(command.ins, data)),
-            Err(Stop::Status(status)) => Ok(Response::status(status)),
+            Err(Stop::Status(status)) => {
+                self.pending.clear();
+                Ok(Response::status(status))
+            }
             Err(Stop::Refused(refusal)) => Err(refusal),
         }
     }

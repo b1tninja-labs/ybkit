@@ -8,7 +8,9 @@ use super::{Emulated, Refusal, Response, SUCCESS};
 use crate::Command;
 use crate::otp::Slot;
 use crate::otp::StatusBit;
-use crate::otp::config::{CONFIG_LENGTH, CONFIGURE_INS, ExtFlag, FIXED_LENGTH, TicketFlag};
+use crate::otp::config::{
+    CONFIG_LENGTH, CONFIGURE_INS, ConfigFlag, ExtFlag, FIXED_LENGTH, TicketFlag,
+};
 use crate::otp::status::READ_STATUS_INS;
 
 /// Where `config_st` keeps what is looked at.
@@ -16,7 +18,12 @@ const ACCESS_CODE: std::ops::Range<usize> = 38..44;
 const FIXED_SIZE: usize = 44;
 const EXT_FLAGS: usize = 45;
 const TICKET_FLAGS: usize = 46;
+/// The ticket bit `ykdef` gives to both `OATH-HOTP` and challenge-response.
+const OATH_HOTP_OR_CHALLENGE: u8 = 0x40;
+/// The configuration bit both challenge-response modes set.
+const CHALLENGE_RESPONSE: u8 = 0x20;
 const RESERVED: std::ops::Range<usize> = 48..50;
+const CONFIG_FLAGS: usize = 47;
 const CRC: usize = 50;
 
 /// What the `OTP` application keeps.
@@ -25,6 +32,24 @@ pub(super) struct Otp {
     sequence: u8,
     /// Per slot: `None` when empty, else whether a non-zero access code protects it.
     protected: [Option<bool>; 2],
+}
+
+/// Refuse a flag `ykdef` gives to later hardware than this.
+fn newer_flags(config: &[u8; CONFIG_LENGTH], firmware: [u8; 3]) -> Result<(), Refusal> {
+    let [major, minor, _] = firmware;
+    let ticket = config[TICKET_FLAGS];
+    let flags = config[CONFIG_FLAGS];
+    let two = major >= 2;
+    // `OATH-HOTP` is 2.1; with the challenge-response configuration bit it is 2.2.
+    let shared = ticket & OATH_HOTP_OR_CHALLENGE != 0;
+    let early = (!two && (config[EXT_FLAGS] != 0 || flags & ConfigFlag::ManualUpdate.code() != 0))
+        || (shared && (major, minor) < (2, 1))
+        || (shared && flags & CHALLENGE_RESPONSE != 0 && (major, minor) < (2, 2));
+    if early {
+        Err(Refusal::Firmware)
+    } else {
+        Ok(())
+    }
 }
 
 impl<H> Emulated<H> {
@@ -56,14 +81,16 @@ impl<H> Emulated<H> {
     /// so those bits stay clear.
     fn status(&self) -> Vec<u8> {
         let [one, two] = self.state.otp.protected;
+        let [major, minor, build] = self.state.settings.firmware;
+        // The valid bits start at firmware 2.1.
+        let reports = (major, minor) >= (2, 1);
         let mut bits = 0;
-        if one.is_some() {
+        if reports && one.is_some() {
             bits |= StatusBit::Config1Valid.code();
         }
-        if two.is_some() {
+        if reports && two.is_some() {
             bits |= StatusBit::Config2Valid.code();
         }
-        let [major, minor, build] = self.state.settings.firmware;
         vec![major, minor, build, self.state.otp.sequence, bits, 0]
     }
 
@@ -92,6 +119,7 @@ impl<H> Emulated<H> {
         {
             return Err(Refusal::Configuration);
         }
+        newer_flags(config, self.state.settings.firmware)?;
         if self.state.otp.protected[index] == Some(true) {
             return Err(Refusal::AccessCode);
         }
