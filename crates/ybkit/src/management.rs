@@ -1,14 +1,16 @@
 //! The management interface: device information and configuration.
 //!
 //! Sources: `yubico:config-reference` (a reference guide, not a specification), cross-checked for the
-//! slot numbers against `yubico:ykdef`. The applet identifier of the management application was not
-//! in anything read, so it is not here.
+//! slot numbers against `yubico:ykdef`; the applet identifier is from the example in
+//! `yubico:bio-mpe`.
 
 use crate::codes::codes;
 
 pub mod read;
 pub mod write;
 
+/// The applet identifier of the management application, as an example `SELECT`s it.
+pub const AID: [u8; 8] = [0xa0, 0x00, 0x00, 0x05, 0x27, 0x47, 0x11, 0x17];
 /// `CCID`: `INS` that reads device information.
 pub const CCID_READ_INS: u8 = 0x1d;
 /// `CCID`: `INS` that writes device configuration.

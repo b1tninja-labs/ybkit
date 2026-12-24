@@ -106,18 +106,28 @@ attestation key, parsing a statement certificate, and emulation. No status words
 
 ## Gaps, searched 2026-12-23
 
-Found by a search of served collections and Yubico documentation pages; no implementation source was opened. Some
-of the pages below have since been fetched into the `yubico` collection and are still unread. At the time of the search
-the pages under `docs.yubico.com/yesdk/users-manual/` are **not served and not read**, only seen through a web summary, so
-nothing from them is in the code.
+Searched 2026-12-23, and read again once the later pages were fetched (`bio-mpe` `283e1bb1f7e2`, `yubico-otp`
+`23695dc8577b`, `get-device-info` `ee11cfd6f7ea`, `piv-verify` `02962d530079`, `piv-reset` `8d6707e094c9`,
+`piv-set-mgmt-key` `d949061ecc0e`). No implementation source was opened.
 
-| Gap | Where it appears to be answered |
+Closed:
+
+- The management applet identifier, from the `OpenSC` example in `bio-mpe`.
+- Two `PIV` status words: `6985` for a reset while not blocked, `6982` for setting the management key without
+  authentication. The page also gives `P2` `fd` for a cached touch. That cached touch needs firmware 4.3, and the flag
+  4 or 5, is the emulator's inference.
+- The checksum inside a Yubico `OTP` passcode: `yubico-otp§Checksum` (ISO 13239, residual `0xf0b8`).
+
+Still open:
+
+| Gap | Where it stands |
 |---|---|
-| Management applet identifier | `sdk-programming-guide/bio-mpe.html` (in an example) |
-| OTP `CRC` | algorithm in `iso:13239@2002§4.2.5` (served); `application-otp/yubico-otp.html` uses it for the OTP string; that frames use it is inference |
+| `CRC` of a configuration frame | `ykdef` names a `CRC16` without an algorithm; that it is the passcode's is inference, so the caller supplies it |
 | OTP `HID` report framing | not found on a current page; `usb:device-class-definition-hid-111§7.2` is only the generic requests |
-| `NFC` write tag | still open: `0x0e` is confirmed for reading only |
-| `PIV` status words | per-command pages linked from `piv-commands` |
+| `NFC` write tag | `0x0e` is confirmed for reading only |
+| `AES` management keys (firmware 5.4.2) | `piv-commands` gives key lengths, no algorithm bytes |
+| `PIV` `GET VERSION` and attestation answers | `piv-commands` links to per-command pages that are not served |
+| Other `PIV` status words | only the pages above were read; `VERIFY` belongs to `cardkit` |
 
 ## Open questions from the reading
 

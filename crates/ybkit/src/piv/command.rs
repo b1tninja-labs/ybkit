@@ -3,10 +3,10 @@
 //! are the caller's business. Nothing here sends anything.
 
 use super::{
-    DELETE_KEY_P1, ImportTag, Instruction, MANAGEMENT_KEY_LENGTH, PIN_POLICY_TAG, PinPolicy,
-    SET_MANAGEMENT_KEY_ALGORITHM, SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_NO_TOUCH,
-    SET_MANAGEMENT_KEY_P2_TOUCH, SLOT_ATTESTATION, SLOT_MANAGEMENT_KEY, TOUCH_POLICY_TAG,
-    TouchPolicy, ber,
+    DELETE_KEY_P1, ImportTag, Instruction, MANAGEMENT_KEY_LENGTH, ManagementKeyTouch,
+    PIN_POLICY_TAG, PinPolicy, SET_MANAGEMENT_KEY_ALGORITHM, SET_MANAGEMENT_KEY_P1,
+    SET_MANAGEMENT_KEY_P2_CACHED, SET_MANAGEMENT_KEY_P2_NO_TOUCH, SET_MANAGEMENT_KEY_P2_TOUCH,
+    SLOT_ATTESTATION, SLOT_MANAGEMENT_KEY, TOUCH_POLICY_TAG, TouchPolicy, ber,
 };
 pub use crate::Command;
 use crate::Error;
@@ -46,15 +46,16 @@ const fn command(instruction: Instruction, p1: u8, p2: u8, data: Vec<u8>) -> Com
 }
 
 /// Replace the management key. **Overwrites** the current one. Needs management key
-/// authentication. `require_touch` is only available on `YubiKey` 4 and 5.
+/// authentication. A touch requirement is only available on `YubiKey` 4 and 5. The key is sent as
+/// `Triple-DES`; the `AES` keys of firmware 5.4.2 and later are not built.
 #[must_use]
-pub fn set_management_key(key: &[u8; MANAGEMENT_KEY_LENGTH], require_touch: bool) -> Command {
+pub fn set_management_key(key: &[u8; MANAGEMENT_KEY_LENGTH], touch: ManagementKeyTouch) -> Command {
     let mut data = vec![SET_MANAGEMENT_KEY_ALGORITHM, SLOT_MANAGEMENT_KEY, 24];
     data.extend_from_slice(key);
-    let p2 = if require_touch {
-        SET_MANAGEMENT_KEY_P2_TOUCH
-    } else {
-        SET_MANAGEMENT_KEY_P2_NO_TOUCH
+    let p2 = match touch {
+        ManagementKeyTouch::Never => SET_MANAGEMENT_KEY_P2_NO_TOUCH,
+        ManagementKeyTouch::Always => SET_MANAGEMENT_KEY_P2_TOUCH,
+        ManagementKeyTouch::Cached => SET_MANAGEMENT_KEY_P2_CACHED,
     };
     command(
         Instruction::SetManagementKey,

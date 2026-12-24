@@ -95,3 +95,11 @@ fn an_entry_may_use_the_whole_length_byte() {
     let info = DeviceInfo::parse(&message(&entry)).unwrap();
     assert_eq!(info.unknown[0].1.len(), 128);
 }
+
+#[test]
+fn the_applet_identifier_is_the_one_the_example_selects() {
+    assert_eq!(
+        ybkit::management::AID,
+        [0xa0, 0x00, 0x00, 0x05, 0x27, 0x47, 0x11, 0x17]
+    );
+}

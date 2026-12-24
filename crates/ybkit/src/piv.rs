@@ -39,6 +39,24 @@ pub const SET_MANAGEMENT_KEY_P1: u8 = 0xff;
 pub const SET_MANAGEMENT_KEY_P2_NO_TOUCH: u8 = 0xff;
 /// `P2` of it: the new key needs a touch.
 pub const SET_MANAGEMENT_KEY_P2_TOUCH: u8 = 0xfe;
+/// `P2` of it: a touch is cached (`yubico:piv-set-mgmt-key`).
+pub const SET_MANAGEMENT_KEY_P2_CACHED: u8 = 0xfd;
+/// The status word when the management key has not authenticated (`yubico:piv-set-mgmt-key`).
+pub const SET_MANAGEMENT_KEY_NOT_AUTHENTICATED: u16 = 0x6982;
+/// The status word of a reset while `PIN` or `PUK` is not blocked (`yubico:piv-reset`).
+pub const RESET_NOT_BLOCKED: u16 = 0x6985;
+
+/// Whether using the management key needs a touch (`yubico:piv-set-mgmt-key`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagementKeyTouch {
+    /// No touch.
+    Never,
+    /// A touch each time.
+    Always,
+    /// A touch is cached.
+    Cached,
+}
+
 /// The algorithm byte its data starts with.
 pub const SET_MANAGEMENT_KEY_ALGORITHM: u8 = 0x03;
 /// The key length its data gives, in bytes.

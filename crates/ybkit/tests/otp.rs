@@ -101,3 +101,20 @@ fn flag_bits() {
     assert_eq!(ConfigFlag::ManualUpdate.code(), 0x80);
     assert_eq!(ConfigFlag::SendReference.code(), 0x01);
 }
+
+/// The page's own check: a passcode followed by its checksum leaves a fixed residual.
+#[test]
+fn a_checksum_appended_leaves_the_residual() {
+    for data in [
+        &[][..],
+        &[0x00; 14],
+        &[0x5a, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+    ] {
+        let mut passcode = data.to_vec();
+        passcode.extend((!ybkit::otp::checksum(data)).to_le_bytes());
+        assert_eq!(
+            ybkit::otp::checksum(&passcode),
+            ybkit::otp::CHECKSUM_RESIDUAL
+        );
+    }
+}

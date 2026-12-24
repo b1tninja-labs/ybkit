@@ -3,7 +3,8 @@
 //!
 //! Standard `PIV` is not emulated, so the caller states what it would have established: see
 //! [`PivAccess`] and [`Emulated::block_pin_and_puk`]. No key material is kept, only which slots
-//! hold a key. The pages list no status words, so there is only success.
+//! hold a key. The only status words listed are for a reset that is not allowed and a management key that has
+//! not authenticated; otherwise there is success or a [`Refusal`].
 
 use std::collections::BTreeSet;
 
@@ -11,7 +12,8 @@ use super::{Emulated, Refusal, Response, SUCCESS};
 use crate::Command;
 use crate::piv::{
     DELETE_KEY_P1, ImportTag, Instruction, MANAGEMENT_KEY_LENGTH, PIN_POLICY_TAG, PinPolicy,
-    SET_MANAGEMENT_KEY_ALGORITHM, SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_NO_TOUCH,
+    RESET_NOT_BLOCKED, SET_MANAGEMENT_KEY_ALGORITHM, SET_MANAGEMENT_KEY_NOT_AUTHENTICATED,
+    SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_CACHED, SET_MANAGEMENT_KEY_P2_NO_TOUCH,
     SET_MANAGEMENT_KEY_P2_TOUCH, SLOT_ATTESTATION, SLOT_MANAGEMENT_KEY, SLOT_PIN, SLOT_PUK,
     TOUCH_POLICY_TAG, TouchPolicy,
 };
@@ -141,18 +143,18 @@ impl<H> Emulated<H> {
         }
         let instruction =
             Instruction::from_code(command.ins).ok_or(Refusal::Instruction(command.ins))?;
-        let data = match instruction {
-            Instruction::SetManagementKey => self.set_management_key(command)?,
-            Instruction::ImportAsymmetricKey => self.import_key(command)?,
-            Instruction::GetVersion => return Err(Refusal::Version),
-            Instruction::Reset => self.reset(command)?,
-            Instruction::SetPinRetries => self.set_pin_retries(command)?,
-            Instruction::Attest => return Err(Refusal::Certificate),
-            Instruction::GetSerial => self.serial(command)?,
-            Instruction::GetMetadata => return Err(Refusal::Metadata),
-            Instruction::MoveOrDeleteKey => self.move_or_delete(command)?,
+        let answer = match instruction {
+            Instruction::SetManagementKey => return self.set_management_key(command),
+            Instruction::ImportAsymmetricKey => self.import_key(command),
+            Instruction::GetVersion => Err(Refusal::Version),
+            Instruction::Reset => return self.reset(command),
+            Instruction::SetPinRetries => self.set_pin_retries(command),
+            Instruction::Attest => Err(Refusal::Certificate),
+            Instruction::GetSerial => self.serial(command),
+            Instruction::GetMetadata => Err(Refusal::Metadata),
+            Instruction::MoveOrDeleteKey => self.move_or_delete(command),
         };
-        Ok(Response::new(data, SUCCESS))
+        answer.map(|data| Response::new(data, SUCCESS))
     }
 
     const fn management_authenticated(&self) -> Result<(), Refusal> {
@@ -163,10 +165,17 @@ impl<H> Emulated<H> {
         }
     }
 
-    fn set_management_key(&mut self, command: &Command) -> Result<Vec<u8>, Refusal> {
+    fn set_management_key(&mut self, command: &Command) -> Result<Response, Refusal> {
         let touch = match (command.p1, command.p2) {
             (SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_NO_TOUCH) => false,
             (SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_TOUCH) => true,
+            (SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_CACHED) => {
+                // Cached touch of a key starts at 4.3; taken to hold here too.
+                if self.state.settings.firmware < [4, 3, 0] {
+                    return Err(Refusal::Firmware);
+                }
+                true
+            }
             _ => return Err(Refusal::Form),
         };
         let head = [SET_MANAGEMENT_KEY_ALGORITHM, SLOT_MANAGEMENT_KEY, 24];
@@ -175,13 +184,15 @@ impl<H> Emulated<H> {
         {
             return Err(Refusal::Form);
         }
-        self.management_authenticated()?;
+        if !self.piv_access.management_key {
+            return Ok(Response::status(SET_MANAGEMENT_KEY_NOT_AUTHENTICATED));
+        }
         if touch && !matches!(self.state.settings.firmware[0], 4 | 5) {
             return Err(Refusal::Firmware);
         }
         self.state.piv.management_key_changed = true;
         self.state.piv.management_key_touch = touch;
-        Ok(Vec::new())
+        Ok(Response::new(Vec::new(), SUCCESS))
     }
 
     fn import_key(&mut self, command: &Command) -> Result<Vec<u8>, Refusal> {
@@ -192,12 +203,12 @@ impl<H> Emulated<H> {
         Ok(Vec::new())
     }
 
-    fn reset(&mut self, command: &Command) -> Result<Vec<u8>, Refusal> {
+    fn reset(&mut self, command: &Command) -> Result<Response, Refusal> {
         if (command.p1, command.p2) != (0, 0) || !command.data.is_empty() {
             return Err(Refusal::Form);
         }
         if !self.state.piv.blocked {
-            return Err(Refusal::NotBlocked);
+            return Ok(Response::status(RESET_NOT_BLOCKED));
         }
         let attestation = self.state.piv.keys.contains(&SLOT_ATTESTATION);
         self.state.piv = Piv::default();
@@ -205,7 +216,7 @@ impl<H> Emulated<H> {
             self.state.piv.keys.remove(&SLOT_ATTESTATION);
         }
         self.piv_access = PivAccess::default();
-        Ok(Vec::new())
+        Ok(Response::new(Vec::new(), SUCCESS))
     }
 
     fn set_pin_retries(&mut self, command: &Command) -> Result<Vec<u8>, Refusal> {

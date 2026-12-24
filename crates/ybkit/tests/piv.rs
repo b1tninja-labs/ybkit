@@ -3,7 +3,7 @@
 use ybkit::Error;
 use ybkit::piv::command::{self, Command, PrivateKey};
 use ybkit::piv::response::{self, Metadata};
-use ybkit::piv::{PinPolicy, TouchPolicy};
+use ybkit::piv::{ManagementKeyTouch, PinPolicy, TouchPolicy};
 
 fn header(command: &Command) -> [u8; 4] {
     assert_eq!(command.cla, 0x00);
@@ -38,11 +38,11 @@ fn a_move_names_destination_then_source_and_cannot_become_a_delete() {
 #[test]
 fn set_management_key_data_and_touch() {
     let key = [0x5a; 24];
-    let plain = command::set_management_key(&key, false);
+    let plain = command::set_management_key(&key, ManagementKeyTouch::Never);
     assert_eq!(header(&plain), [0x00, 0xff, 0xff, 0xff]);
     assert_eq!(plain.data[..3], [0x03, 0x9b, 24]);
     assert_eq!(plain.data[3..], key);
-    let touch = command::set_management_key(&key, true);
+    let touch = command::set_management_key(&key, ManagementKeyTouch::Always);
     assert_eq!(header(&touch), [0x00, 0xff, 0xff, 0xfe]);
 }
 
@@ -99,7 +99,7 @@ fn debug_never_shows_key_bytes() {
     let import =
         command::import_key(0x9a, 0x42, &PrivateKey::Ec { s: &[0xde; 4] }, None, None).unwrap();
     assert_eq!(format!("{import:?}"), "Command(00 fe 42 9a, 6 bytes)");
-    let set = command::set_management_key(&[0xde; 24], false);
+    let set = command::set_management_key(&[0xde; 24], ManagementKeyTouch::Never);
     assert_eq!(format!("{set:?}"), "Command(00 ff ff ff, 27 bytes)");
 }
 
@@ -149,4 +149,10 @@ fn serial_is_four_bytes_big_endian() {
     for wrong in [&[0; 3][..], &[0; 5]] {
         assert_eq!(response::parse_serial(wrong), Err(Error::BadValue(0xf8)));
     }
+}
+
+#[test]
+fn a_cached_touch_for_the_management_key_is_fd() {
+    let cached = command::set_management_key(&[0xde; 24], ManagementKeyTouch::Cached);
+    assert_eq!((cached.p1, cached.p2), (0xff, 0xfd));
 }

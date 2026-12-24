@@ -7,6 +7,22 @@ use crate::codes::codes;
 pub mod config;
 pub mod status;
 
+/// The checksum inside a Yubico `OTP` passcode: the one's complement of it is what the passcode
+/// carries, little-endian (`yubico:yubico-otp§Checksum`, `iso:13239@2002§4.2.5.2`). Over the
+/// passcode with its checksum, this gives [`CHECKSUM_RESIDUAL`]. **That a configuration frame uses
+/// the same is not stated anywhere read**, so [`config::configure`] still takes the caller's.
+#[must_use]
+pub fn checksum(data: &[u8]) -> u16 {
+    data.iter().fold(0xffff, |crc, &byte| {
+        (0..8).fold(crc ^ u16::from(byte), |crc, _| {
+            (crc >> 1) ^ (0x8408 * (crc & 1))
+        })
+    })
+}
+
+/// What [`checksum`] gives over a passcode that carries a correct checksum.
+pub const CHECKSUM_RESIDUAL: u16 = 0xf0b8;
+
 /// The applet identifier the manual's examples `SELECT` over `CCID`.
 pub const AID: [u8; 8] = [0xa0, 0x00, 0x00, 0x05, 0x27, 0x20, 0x01, 0x01];
 /// Yubico's `USB` vendor identifier.

@@ -6,7 +6,7 @@ use ybkit::oath::Algorithm;
 use ybkit::otp::config::{ConfigSlot, ExtFlag, SlotConfig, TicketFlag, configure};
 use ybkit::otp::status::{Status, read_status};
 use ybkit::piv::command::{self, PrivateKey};
-use ybkit::piv::{PinPolicy, TouchPolicy, response};
+use ybkit::piv::{ManagementKeyTouch, PinPolicy, TouchPolicy, response};
 
 type Hmac = fn(Algorithm, &[u8], &[u8]) -> Vec<u8>;
 
@@ -135,10 +135,10 @@ fn a_reset_needs_both_blocked_and_keeps_the_attestation_key() {
     let mut device = device();
     piv(&mut device, &import(0x9a));
     piv(&mut device, &import(0xf9));
-    assert_eq!(device.piv(&command::reset()), Err(Refusal::NotBlocked));
+    assert_eq!(device.piv(&command::reset()).unwrap().status, 0x6985);
     device.block_pin_and_puk();
     piv(&mut device, &command::reset());
-    assert_eq!(device.piv(&command::reset()), Err(Refusal::NotBlocked));
+    assert_eq!(device.piv(&command::reset()).unwrap().status, 0x6985);
     assert_eq!(device.piv(&import(0x9a)), Err(Refusal::Authentication));
     device.set_piv_access(ALL_ACCESS);
     assert_eq!(
@@ -152,7 +152,10 @@ fn a_reset_needs_both_blocked_and_keeps_the_attestation_key() {
 fn pin_retries_and_the_management_key_change_state() {
     let mut device = device();
     let before = device.state().clone();
-    piv(&mut device, &command::set_management_key(&[0xee; 24], true));
+    piv(
+        &mut device,
+        &command::set_management_key(&[0xee; 24], ManagementKeyTouch::Always),
+    );
     assert_ne!(*device.state(), before);
 
     piv(&mut device, &command::set_pin_retries(5, 6));
@@ -261,13 +264,14 @@ fn piv_refusals_change_nothing() {
     device.set_piv_access(PivAccess::default());
     for command in [
         touch,
-        command::set_management_key(&[0xee; 24], false),
         command::set_pin_retries(3, 3),
         command::move_key(0x9a, 0x82).unwrap(),
         command::delete_key(0x9a),
     ] {
         assert_eq!(device.piv(&command), Err(Refusal::Authentication));
     }
+    let key = command::set_management_key(&[0xee; 24], ManagementKeyTouch::Never);
+    assert_eq!(device.piv(&key).unwrap().status, 0x6982);
     assert_eq!(*device.state(), before);
 }
 
@@ -281,7 +285,10 @@ fn piv_firmware_limits() {
             [3, 4, 0],
             command::import_key(0x9a, 0x42, &EC, Some(PinPolicy::Once), None).unwrap(),
         ),
-        ([3, 4, 0], command::set_management_key(&[0xee; 24], true)),
+        (
+            [3, 4, 0],
+            command::set_management_key(&[0xee; 24], ManagementKeyTouch::Always),
+        ),
     ] {
         let mut device = with_firmware(firmware);
         assert_eq!(device.piv(&command), Err(Refusal::Firmware), "{firmware:?}");
@@ -379,7 +386,7 @@ fn nothing_secret_is_shown_or_kept() {
     piv(&mut device, &import(0x9a));
     piv(
         &mut device,
-        &command::set_management_key(&[0xee; 24], false),
+        &command::set_management_key(&[0xee; 24], ManagementKeyTouch::Never),
     );
     otp(&mut device, &write(ConfigSlot::One, &config(0xe7)));
     let shown = format!("{device:?} {:?}", device.state());

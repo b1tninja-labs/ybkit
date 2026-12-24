@@ -103,8 +103,6 @@ pub enum Refusal {
     Metadata,
     /// `PIV` `GET SERIAL` on a device with no serial number set.
     Serial,
-    /// A `PIV` `RESET` while `PIN` and `PUK` are not both blocked.
-    NotBlocked,
     /// A `PIV` slot the command cannot name.
     Slot,
     /// A `PIV` move or delete from a slot with no key.
