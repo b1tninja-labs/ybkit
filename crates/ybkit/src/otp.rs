@@ -4,6 +4,9 @@
 
 use crate::codes::codes;
 
+pub mod config;
+pub mod status;
+
 /// The applet identifier the manual's examples `SELECT` over `CCID`.
 pub const AID: [u8; 8] = [0xa0, 0x00, 0x00, 0x05, 0x27, 0x20, 0x01, 0x01];
 /// Yubico's `USB` vendor identifier.
