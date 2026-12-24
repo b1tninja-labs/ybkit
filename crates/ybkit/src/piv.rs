@@ -3,6 +3,10 @@
 //! Standard `PIV` commands and status words are not here: they belong to `cardkit`, and the
 //! Yubico page lists no status words of its own.
 
+mod ber;
+pub mod command;
+pub mod response;
+
 use crate::codes::codes;
 
 codes! {
