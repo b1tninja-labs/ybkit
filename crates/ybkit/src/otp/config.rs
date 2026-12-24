@@ -10,8 +10,8 @@
 use std::fmt;
 
 use super::Slot;
+use crate::Command;
 use crate::codes::codes;
-use crate::oath::command::Command;
 
 /// Width of the fixed field.
 pub const FIXED_LENGTH: usize = 16;

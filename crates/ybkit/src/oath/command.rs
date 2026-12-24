@@ -1,49 +1,17 @@
 //! The commands to send (`yubico:ykoath`). Each is the header and data of an `ISO 7816-4` command;
 //! how it travels (`CCID`, `NFC`) is the caller's business.
 
-use std::fmt;
 use std::num::NonZeroU64;
 
 use super::{
     AID, Algorithm, FULL_RESPONSE_P2, Instruction, Kind, RESET_P1, RESET_P2, SELECT_INS, SELECT_P1,
     TRUNCATED_RESPONSE_P2, Tag,
 };
+pub use crate::Command;
 use crate::{Error, tlv};
 
 /// The longest credential name the specification allows.
 pub const NAME_LIMIT: usize = 64;
-
-/// One command. `Debug` shows the header and the data length, never the data, which can hold a key.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Command {
-    /// Class byte.
-    pub cla: u8,
-    /// Instruction byte.
-    pub ins: u8,
-    /// First parameter.
-    pub p1: u8,
-    /// Second parameter.
-    pub p2: u8,
-    /// Command data.
-    pub data: Vec<u8>,
-}
-
-impl fmt::Debug for Command {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            cla,
-            ins,
-            p1,
-            p2,
-            data,
-        } = self;
-        write!(
-            f,
-            "Command({cla:02x} {ins:02x} {p1:02x} {p2:02x}, {} bytes)",
-            data.len()
-        )
-    }
-}
 
 /// Which form of the answer to ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

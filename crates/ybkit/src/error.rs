@@ -18,6 +18,8 @@ pub enum Error {
     },
     /// A tag that may appear once appeared again.
     DuplicateTag(u8),
+    /// A tag that does not belong in this answer.
+    UnknownTag(u8),
     /// A value whose width or content is not the one the document gives for its tag.
     BadValue(u8),
     /// A different tag from the one required here.
@@ -40,6 +42,7 @@ impl fmt::Display for Error {
                 write!(f, "total length says {declared}, {actual} bytes follow")
             }
             Self::DuplicateTag(tag) => write!(f, "tag {tag:#04x} appears twice"),
+            Self::UnknownTag(tag) => write!(f, "tag {tag:#04x} is not expected here"),
             Self::BadValue(tag) => write!(f, "tag {tag:#04x} has the wrong width or value"),
             Self::UnexpectedTag { expected, found } => {
                 write!(f, "expected tag {expected:#04x}, found {found:#04x}")

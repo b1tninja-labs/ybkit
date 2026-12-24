@@ -267,3 +267,11 @@ fn delete_and_reset() {
     );
     assert_eq!(reset.data.len(), 0);
 }
+
+#[test]
+fn select_names_what_is_wrong_with_a_tag() {
+    let unknown = response::parse_select(&[0x79, 0, 0x71, 0, 0x7f, 0]);
+    assert_eq!(unknown, Err(Error::UnknownTag(0x7f)));
+    let twice = response::parse_select(&[0x79, 0, 0x71, 0, 0x74, 0, 0x74, 0]);
+    assert_eq!(twice, Err(Error::DuplicateTag(0x74)));
+}

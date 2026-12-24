@@ -139,7 +139,8 @@ pub fn parse_select(mut data: &[u8]) -> Result<Selected, Error> {
                 [byte] => algorithm = Some(*byte),
                 _ => return Err(Error::BadValue(tag)),
             },
-            _ => return Err(Error::DuplicateTag(tag)),
+            Some(Tag::Challenge | Tag::Algorithm) => return Err(Error::DuplicateTag(tag)),
+            _ => return Err(Error::UnknownTag(tag)),
         }
     }
     Ok(Selected {

@@ -25,7 +25,7 @@ Run these from this directory; all four must pass before a change is done.
 
 `PLAN.md` is the design and the ladder, `ROADMAP.md` the obligation matrix and the open owner decisions, `docs/sources.md`
 the sources and what was read. Scaffolded 2026-12-20 at the owner's request. Yubico's pages are in the `yubico`
-collection of `primarysource`; identifiers, management data and OATH framing are built, with gaps, and no I/O
+collection of `primarysource`; rungs 1 to 5 are built, with gaps, and no I/O
 (`ROADMAP.md`).
 
 - No layout, tag, applet identifier, command code or status word from memory. Read it, cite it in `docs/sources.md`.

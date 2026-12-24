@@ -68,7 +68,7 @@ impl DeviceInfo {
         }
         let mut info = Self::default();
         while !rest.is_empty() {
-            let (tag, value) = tlv::next(&mut rest)?;
+            let (tag, value) = tlv::next_full(&mut rest)?;
             let byte = <[u8; 1]>::try_from(value).ok().map(|b| b[0]);
             let pair = <[u8; 2]>::try_from(value).ok();
             let Some(known) = InfoTag::from_code(tag) else {

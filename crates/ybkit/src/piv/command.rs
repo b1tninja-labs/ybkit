@@ -2,47 +2,14 @@
 //! for the `PIV` application; selecting it, authenticating, and splitting long data for transport
 //! are the caller's business. Nothing here sends anything.
 
-use std::fmt;
-
 use super::{
     DELETE_KEY_P1, ImportTag, Instruction, MANAGEMENT_KEY_LENGTH, PIN_POLICY_TAG, PinPolicy,
     SET_MANAGEMENT_KEY_ALGORITHM, SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_NO_TOUCH,
     SET_MANAGEMENT_KEY_P2_TOUCH, SLOT_ATTESTATION, SLOT_MANAGEMENT_KEY, TOUCH_POLICY_TAG,
     TouchPolicy, ber,
 };
+pub use crate::Command;
 use crate::Error;
-
-/// One command. `Debug` shows the header and the data length, never the data, which can hold a key.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Command {
-    /// Class byte.
-    pub cla: u8,
-    /// Instruction byte.
-    pub ins: u8,
-    /// First parameter.
-    pub p1: u8,
-    /// Second parameter.
-    pub p2: u8,
-    /// Command data.
-    pub data: Vec<u8>,
-}
-
-impl fmt::Debug for Command {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            cla,
-            ins,
-            p1,
-            p2,
-            data,
-        } = self;
-        write!(
-            f,
-            "Command({cla:02x} {ins:02x} {p1:02x} {p2:02x}, {} bytes)",
-            data.len()
-        )
-    }
-}
 
 /// A private key for [`import_key`]. It is key material, so it has no `Debug`. The page gives no
 /// widths or padding for the values; they are sent as given.

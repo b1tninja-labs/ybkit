@@ -60,8 +60,22 @@ the test vectors. Choices the documents do not settle:
 - The `PUT` property entry is a tag and a value with no length byte, as its table is laid out. Never checked against
   a device.
 
-**Not built:** `VALIDATE` and `SET CODE` (so an applet protected by a code cannot be used yet), `DELETE`, `RESET`,
-`CALCULATE` over a password-derived key, and anything that sends a command.
+**Added after:** `VALIDATE`, `SET CODE`, removing the code, `DELETE` and `RESET`, from `ykoath`. The caller derives the
+key and computes the `HMAC`. "Length 0" removes the code; it is sent as an empty key entry (`73 00`), and empty
+command data is the other reading. Not checked against a device.
+
+## What rungs 4 and 5 took
+
+**OTP** (`otp/status.rs`, `otp/config.rs`): `ykdef` (whole header), `otp-commands§Status structure`,
+`otp-read-status§Read status`, `otp-configure-slot§Configure slot`. The caller supplies the CRC, computed over the
+first 50 bytes (a reading of "all fields"). The touch level stays two raw bytes. HID framing and presenting an
+existing access code are not built. The manual says `CCID` configuration is disabled from firmware 5, so the builder
+may not work on current keys.
+
+**PIV** (`piv/`): `piv-extensions`, `piv-attestation`, and `nist:sp800-166§9.1` for the `81`/`82` length forms. That
+Yubico's entries use those forms is an inference; the page gives none. Set-management-key data is read as
+`03 9b 18` then the key. Metadata values stay raw and an unlisted tag is refused. `GET VERSION` and the attestation
+certificate are not parsed.
 
 ## Open questions from the reading
 

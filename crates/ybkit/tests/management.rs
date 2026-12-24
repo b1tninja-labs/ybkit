@@ -87,3 +87,11 @@ fn lock_codes_are_sent_but_never_shown() {
     assert!(shown.contains("redacted"));
     assert!(!shown.contains("90") && !shown.contains("195"), "{shown}");
 }
+
+#[test]
+fn an_entry_may_use_the_whole_length_byte() {
+    let mut entry = vec![0x13, 0x80];
+    entry.resize(130, 0);
+    let info = DeviceInfo::parse(&message(&entry)).unwrap();
+    assert_eq!(info.unknown[0].1.len(), 128);
+}

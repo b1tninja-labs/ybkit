@@ -4,7 +4,7 @@
 //! `yubico:otp-read-status` (`SDK` manual). The `HID` feature-report framing is not in anything read,
 //! so this reads the six bytes of the structure and nothing around them.
 
-use crate::oath::command::Command;
+use crate::Command;
 
 /// Length of the status structure.
 pub const STATUS_LENGTH: usize = 6;
