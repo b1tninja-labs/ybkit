@@ -103,3 +103,19 @@ fn the_applet_identifier_is_the_one_the_example_selects() {
         [0xa0, 0x00, 0x00, 0x05, 0x27, 0x47, 0x11, 0x17]
     );
 }
+
+/// The example of `yubico:u2f-commands`, "Get device info": a second statement of the read tags,
+/// `0e` for enabled `NFC` among them, and of the total not counting itself.
+#[test]
+fn the_u2f_page_example_is_read() {
+    let data = [
+        0x2e, 1, 2, 2, 0x3f, 3, 2, 2, 0x3f, 2, 4, 0, 0xb5, 0xfe, 0x55, 4, 1, 1, 5, 3, 5, 4, 2, 6,
+        2, 0, 0, 7, 1, 0x0f, 8, 1, 0, 0x0d, 2, 2, 0x3f, 0x0e, 2, 2, 0x3f, 0x0a, 1, 0, 0x0f, 1, 0,
+    ];
+    let info = DeviceInfo::parse(&data).unwrap();
+    assert_eq!(info.supported_nfc, Some([2, 0x3f]));
+    assert_eq!(info.enabled_nfc, Some([2, 0x3f]));
+    assert_eq!(info.firmware, Some([5, 4, 2]));
+    assert_eq!(info.locked, Some(false));
+    assert_eq!(info.unknown, [(0x0f, vec![0])]);
+}

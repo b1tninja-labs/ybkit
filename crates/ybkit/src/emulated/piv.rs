@@ -11,11 +11,11 @@ use std::collections::BTreeSet;
 use super::{Emulated, Refusal, Response, SUCCESS};
 use crate::Command;
 use crate::piv::{
-    DELETE_KEY_P1, ImportTag, Instruction, MANAGEMENT_KEY_LENGTH, PIN_POLICY_TAG, PinPolicy,
-    RESET_NOT_BLOCKED, SET_MANAGEMENT_KEY_ALGORITHM, SET_MANAGEMENT_KEY_NOT_AUTHENTICATED,
-    SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_CACHED, SET_MANAGEMENT_KEY_P2_NO_TOUCH,
-    SET_MANAGEMENT_KEY_P2_TOUCH, SLOT_ATTESTATION, SLOT_MANAGEMENT_KEY, SLOT_PIN, SLOT_PUK,
-    TOUCH_POLICY_TAG, TouchPolicy,
+    DELETE_KEY_P1, ImportTag, Instruction, KeyAlgorithm, MANAGEMENT_KEY_LENGTH, ManagementKeyTouch,
+    MetadataTag, PIN_POLICY_TAG, PinPolicy, RESET_NOT_BLOCKED, SET_MANAGEMENT_KEY_ALGORITHM,
+    SET_MANAGEMENT_KEY_NOT_AUTHENTICATED, SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_CACHED,
+    SET_MANAGEMENT_KEY_P2_NO_TOUCH, SET_MANAGEMENT_KEY_P2_TOUCH, SLOT_ATTESTATION,
+    SLOT_MANAGEMENT_KEY, SLOT_PIN, SLOT_PUK, TOUCH_POLICY_TAG, TouchPolicy, is_attestable_slot,
 };
 
 /// What standard `PIV` would have established in this session. Nothing is checked: the caller
@@ -32,8 +32,8 @@ pub struct PivAccess {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Piv {
     keys: BTreeSet<u8>,
-    management_key_changed: bool,
-    management_key_touch: bool,
+    /// `None` until set: no page gives what a new device reports of its management key.
+    management_key_touch: Option<ManagementKeyTouch>,
     /// `None` until set: no page gives the default counts.
     retries: Option<(u8, u8)>,
     blocked: bool,
@@ -44,8 +44,7 @@ impl Default for Piv {
     fn default() -> Self {
         Self {
             keys: BTreeSet::from([SLOT_ATTESTATION]),
-            management_key_changed: false,
-            management_key_touch: false,
+            management_key_touch: None,
             retries: None,
             blocked: false,
         }
@@ -146,12 +145,12 @@ impl<H> Emulated<H> {
         let answer = match instruction {
             Instruction::SetManagementKey => return self.set_management_key(command),
             Instruction::ImportAsymmetricKey => self.import_key(command),
-            Instruction::GetVersion => Err(Refusal::Version),
+            Instruction::GetVersion => self.version(command),
             Instruction::Reset => return self.reset(command),
             Instruction::SetPinRetries => self.set_pin_retries(command),
-            Instruction::Attest => Err(Refusal::Certificate),
+            Instruction::Attest => self.attest(command),
             Instruction::GetSerial => self.serial(command),
-            Instruction::GetMetadata => Err(Refusal::Metadata),
+            Instruction::GetMetadata => self.metadata(command),
             Instruction::MoveOrDeleteKey => self.move_or_delete(command),
         };
         answer.map(|data| Response::new(data, SUCCESS))
@@ -167,14 +166,14 @@ impl<H> Emulated<H> {
 
     fn set_management_key(&mut self, command: &Command) -> Result<Response, Refusal> {
         let touch = match (command.p1, command.p2) {
-            (SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_NO_TOUCH) => false,
-            (SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_TOUCH) => true,
+            (SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_NO_TOUCH) => ManagementKeyTouch::Never,
+            (SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_TOUCH) => ManagementKeyTouch::Always,
             (SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_CACHED) => {
                 // Cached touch of a key starts at 4.3; taken to hold here too.
                 if self.state.settings.firmware < [4, 3, 0] {
                     return Err(Refusal::Firmware);
                 }
-                true
+                ManagementKeyTouch::Cached
             }
             _ => return Err(Refusal::Form),
         };
@@ -187,11 +186,10 @@ impl<H> Emulated<H> {
         if !self.piv_access.management_key {
             return Ok(Response::status(SET_MANAGEMENT_KEY_NOT_AUTHENTICATED));
         }
-        if touch && !matches!(self.state.settings.firmware[0], 4 | 5) {
+        if touch != ManagementKeyTouch::Never && !matches!(self.state.settings.firmware[0], 4 | 5) {
             return Err(Refusal::Firmware);
         }
-        self.state.piv.management_key_changed = true;
-        self.state.piv.management_key_touch = touch;
+        self.state.piv.management_key_touch = Some(touch);
         Ok(Response::new(Vec::new(), SUCCESS))
     }
 
@@ -231,6 +229,81 @@ impl<H> Emulated<H> {
         // The verified `PIN` has been replaced by the default.
         self.piv_access.pin = false;
         Ok(Vec::new())
+    }
+
+    /// Taken to be the device's firmware version.
+    fn version(&self, command: &Command) -> Result<Vec<u8>, Refusal> {
+        if (command.p1, command.p2) != (0, 0) || !command.data.is_empty() {
+            return Err(Refusal::Form);
+        }
+        Ok(self.state.settings.firmware.to_vec())
+    }
+
+    /// Never answers: no certificate is made.
+    fn attest(&self, command: &Command) -> Result<Vec<u8>, Refusal> {
+        if command.p2 != 0 || !command.data.is_empty() {
+            return Err(Refusal::Form);
+        }
+        let firmware = self.state.settings.firmware;
+        if !matches!(firmware[0], 4 | 5) || firmware < [4, 3, 0] {
+            return Err(Refusal::Firmware);
+        }
+        if !is_attestable_slot(command.p1) {
+            return Err(Refusal::Slot);
+        }
+        Err(Refusal::Certificate)
+    }
+
+    /// Answers for the `PIN` and `PUK` once their retry counts are set, and for the management key
+    /// once it is set: until then the values are not known.
+    fn metadata(&self, command: &Command) -> Result<Vec<u8>, Refusal> {
+        if command.p1 != 0 || !command.data.is_empty() {
+            return Err(Refusal::Form);
+        }
+        let [major, minor, _] = self.state.settings.firmware;
+        if major != 5 || minor < 3 {
+            return Err(Refusal::Firmware);
+        }
+        let piv = &self.state.piv;
+        let algorithm = MetadataTag::Algorithm.code();
+        let default = MetadataTag::DefaultValue.code();
+        match command.p2 {
+            slot @ (SLOT_PIN | SLOT_PUK) => {
+                let (pin, puk) = piv.retries.ok_or(Refusal::Metadata)?;
+                let total = if slot == SLOT_PIN { pin } else { puk };
+                let remaining = if piv.blocked { 0 } else { total };
+                let none = KeyAlgorithm::PinOrPuk.code();
+                let retries = MetadataTag::Retries.code();
+                Ok(vec![
+                    algorithm, 1, none, default, 1, 1, retries, 2, total, remaining,
+                ])
+            }
+            SLOT_MANAGEMENT_KEY => {
+                let touch = match piv.management_key_touch.ok_or(Refusal::Metadata)? {
+                    ManagementKeyTouch::Never => TouchPolicy::Never,
+                    ManagementKeyTouch::Always => TouchPolicy::Always,
+                    ManagementKeyTouch::Cached => TouchPolicy::Cached,
+                };
+                let key = KeyAlgorithm::TripleDes.code();
+                let policy = MetadataTag::Policy.code();
+                let pin = PinPolicy::Default.code();
+                Ok(vec![
+                    algorithm,
+                    1,
+                    key,
+                    policy,
+                    2,
+                    pin,
+                    touch.code(),
+                    default,
+                    1,
+                    0,
+                ])
+            }
+            SLOT_ATTESTATION => Err(Refusal::Metadata),
+            slot if is_attestable_slot(slot) => Err(Refusal::Metadata),
+            _ => Err(Refusal::Slot),
+        }
     }
 
     fn serial(&self, command: &Command) -> Result<Vec<u8>, Refusal> {

@@ -97,15 +97,14 @@ pub enum Refusal {
     Hmac,
     /// A `PIV` command without the authentication it is given.
     Authentication,
-    /// `PIV` `GET VERSION`: the layout of the answer is not given.
-    Version,
     /// `PIV` or `OpenPGP` attestation, or reading the factory `OpenPGP` attestation certificate:
     /// no certificate is made.
     Certificate,
     /// Reading `OpenPGP` attestation key data that was never written: the factory values are not
     /// given.
     KeyData,
-    /// `PIV` `GET METADATA`: the widths and codes of its values are not given.
+    /// `PIV` `GET METADATA` of an object whose values are not known here: no public key is kept, and
+    /// no page gives what a new device reports.
     Metadata,
     /// `PIV` `GET SERIAL` on a device with no serial number set.
     Serial,

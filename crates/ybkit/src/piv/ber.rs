@@ -1,9 +1,9 @@
 //! Tag, length, value with the longer length forms, which `crate::tlv` refuses.
 //!
-//! An `RSA` factor or a public key is longer than 127 bytes, and `yubico:piv-extensions` gives no
-//! length encoding. The forms here are the `BER-TLV` ones of `nist:sp800-166§9.1`: one byte up to
-//! 127, then `81 xx` or `82 xx xx`, the shortest preferred. That the Yubico entries use them is an
-//! inference from the page sending its reader to `SP 800-73` for `PIV`; it does not say so.
+//! An `RSA` factor or a public key is longer than 127 bytes. `yubico:piv-metadata` gives the forms
+//! for `GET METADATA`: one byte up to 127, then `81 xx` or `82 xx xx` (also `BER-TLV`,
+//! `nist:sp800-166§9.1`). That the data of an import and of an authentication use them too is an
+//! inference; no page read says so.
 
 use crate::Error;
 

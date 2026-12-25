@@ -24,9 +24,14 @@ with their columns intact; none was compared with the page in a browser.
 | `otp-configure-slot` | sdk-manual | `ffdfd1f571ff` | Command APDU info, Data: Configuration structure, Response APDU info, Examples |
 | `ykdef` | source | `c0ca58a5c187` | the whole header |
 | `oath-commands` | sdk-manual | `797e93ac4ef2` | Types; the rest searched, not read |
-| `piv-commands` | sdk-manual | `2ec2d307d8df` | from "Verify" on, searched; Create attestation statement, Get Data, Encoded certificate, Import Asymmetric read |
+| `piv-commands` | sdk-manual | `2ec2d307d8df` | from "Verify" on, searched; Get metadata, Authenticate: management key, Set management key, Create attestation statement, Get Data, Encoded certificate, Import Asymmetric read |
 | `piv-attestation` | reference | `eba19cc5e671` | Implementation and the other subsections |
 | `otp-read-status` | sdk-manual | `d1aea9a53d32` | Command APDU info, Response APDU info, Examples |
+| `piv-auth-mgmt` | sdk-manual | `6cf7afb6b2ec` | the whole page (fetched 2026-12-25) |
+| `piv-metadata` | sdk-manual | `996c7ed6ed91` | the whole page (fetched 2026-12-25) |
+| `piv-version` | sdk-manual | `27947d4b16f8` | the whole page (fetched 2026-12-25) |
+| `piv-attest` | sdk-manual | `6742fd68bf44` | the whole page (fetched 2026-12-25) |
+| `u2f-commands` | sdk-manual | `9bb727c5df9a` | the whole page (fetched 2026-12-25) |
 
 ## What rung 1 took
 
@@ -51,7 +56,8 @@ from `set-device-info§Full command APDU info`. `oath/command.rs` and `response.
 sections read again when the code was checked. `RFC 4226` Appendix D and the `T` column of `RFC 6238` Appendix B are
 the test vectors. Choices the documents do not settle:
 
-- The management total-length byte is read and written as not counting itself.
+- The management total-length byte is read and written as not counting itself. The example of
+  `u2f-commands§Get device info` (2026-12-25) agrees and is a test.
 - A tag-length-value length of 128 or more is refused: no document gives a longer form.
 - Capability fields stay two raw bytes, and the HOTP initial counter four: neither byte order is given.
 - A time-based challenge is `RFC 6238`'s `T`; `ykoath` does not say what the challenge holds.
@@ -74,6 +80,8 @@ may not work on current keys.
 Yubico's entries use those forms is an inference; the page gives none. Set-management-key data is read as
 `03 9b 18` then the key. Metadata values stay raw and an unlisted tag is refused. `GET VERSION` and the attestation
 certificate are not parsed.
+Since 2026-12-25 metadata values are decoded and `GET VERSION` is parsed; see "What the Yubico PIV
+command pages added".
 
 ## What rung 6 took
 
@@ -139,6 +147,40 @@ detail) and the two presence-only certification marks have no reader. The page d
 wraps its bytes in another `DER` type, so the functions take the bytes alone. Finding an extension in the `X.509`
 certificate is left to the caller. The `53`/`70`/`71`/`FE` certificate object of `piv-commands§Encoded certificate` is
 standard `PIV` `GET DATA`, which is `cardkit`'s, and is not parsed here.
+The serial number is decoded since 2026-12-25; see the next section.
+
+## What the Yubico PIV command pages added
+
+Five pages fetched and read whole on 2026-12-25: `piv-auth-mgmt`, `piv-metadata`, `piv-version`, `piv-attest`,
+`u2f-commands`.
+
+- `piv/auth.rs`: the management key authentication commands and answers, single and mutual, with `P1` `03`, `08`,
+  `0a`, `0c`. Framing only. **Nothing read says a failed one consumes a retry**, and `piv-metadata` lists retry counts
+  for the `PIN` and `PUK` only; that the management key has none is an inference from that.
+- The pages give eight bytes for each challenge and response and nothing of the width for `AES`. No width is fixed: a
+  challenge is returned as long as sent, a response framed as long as given.
+- `piv/response.rs`: the metadata entries are decoded (algorithm, both policy bytes, origin, default flag, the two
+  retry counts in the order the page names them; its examples have both counts equal). The `81 xx` and `82 xx xx`
+  forms are now read from `piv-metadata` for this command. Public keys: `81` modulus and `82` exponent, or `86` point,
+  from the examples (`RSA` 2048 and one curve). `GET VERSION` is three bytes.
+- `piv/attestation.rs`: the example certificate of `piv-attest` shows firmware version, policy and form factor bare
+  in the extension's `OCTET STRING` and the serial number as a `DER` `INTEGER` (`X.690` 02/2021 §8.3 for its form).
+  One example of one slot says so.
+- `u2f-commands` names `0d` and `0e` as the `NFC` capability tags **in the read answer only**. It lists what `Set device
+  info` takes, with no tags. Nothing of the write tag is settled, and none is written. No `U2F` command is built.
+
+Not built: `SET MANAGEMENT KEY` for an `AES` key. `piv-set-mgmt-key` and `piv-extensions` give its data for
+`Triple-DES` only, and none of the five pages has that command. `piv-commands§Set management key` gives the key
+lengths. Putting the `AES` algorithm bytes and lengths into the `03 9b 18` shape would be an inference about a command
+that overwrites the key.
+
+Emulator, added: `GET VERSION` answers the device's firmware (that the two are the same is an inference; `piv-extensions`
+calls it the version of the implementation). `ATTEST` refuses a slot the pages do not list and firmware below 4.3, and
+still makes no certificate. `GET METADATA` needs 5.3 and answers only for what was set through the emulator: `PIN` and
+`PUK` after `SET PIN RETRIES` (default flag set, both counts as set), the management key after `SET MANAGEMENT KEY`.
+Inferred: a blocked device shows no tries remaining, the management key's `PIN` policy byte is zero as in the example,
+its touch values map from `P2`, its default flag clears even if the default key is sent, and no authentication is
+needed. A key slot is refused, since no public key is kept. Authentication is not emulated: it needs a cipher.
 
 ## Looked for again, 2026-12-24
 
@@ -171,9 +213,9 @@ Still open:
 |---|---|
 | `CRC` of a configuration | `ykdef` names a `CRC16` without an algorithm. `otp::config::crc` (the passcode's checksum, complemented, low byte first) reproduces the last two bytes of the example in `otp-configure-slot§Examples`; no page says it in words. The `CRC` of a `HID` frame stays unknown |
 | OTP `HID` report framing | not found on a current page; `usb:device-class-definition-hid-111§7.2` is only the generic requests |
-| `NFC` write tag | `0x0e` is confirmed for reading only |
-| `AES` management keys (firmware 5.4.2) | `piv-commands` gives key lengths, no algorithm bytes |
-| `PIV` `GET VERSION` answer | `piv-commands` links to a per-command page that is not served |
+| `NFC` write tag | `0x0e` is confirmed for reading only (`u2f-commands` agrees, 2026-12-25) |
+| `SET MANAGEMENT KEY` data for an `AES` key (firmware 5.4.2) | algorithm bytes are given for authentication (`piv-auth-mgmt`, `piv-metadata`); no page gives this command for `AES` |
+| Width of an `AES` authentication challenge | `piv-auth-mgmt` shows eight bytes only |
 | Other `PIV` status words | only the pages above were read; `VERIFY` belongs to `cardkit` |
 
 ## Open questions from the reading
@@ -188,6 +230,18 @@ Still open:
 - **The SDK manual disagrees with the OATH specification.** `oath-commands§Types` numbers HOTP and TOTP `0x01` and
   `0x02`, `ykoath§TYPES` `0x10` and `0x20`; the manual's `SET CODE` key length also differs. The code follows the
   specification. The manual adds a rename command (`0x05`) the specification does not have.
+- **Attest slot list.** `piv-attest` lists `9A, 9C, 9D, 9E, 82, 93, 84` to `95`: `93` twice and no `83`.
+  `piv-commands§Create attestation statement` says `82` to `95`, and `piv-metadata` counts 20 retired slots. The code
+  takes the range (`piv::is_attestable_slot`).
+- **Authentication `P1`.** `piv-auth-mgmt` says `P1` holds the algorithm (`03`, `08`, `0A`, `0C`); all its `opensc-tool`
+  examples send `00`. The code sends the algorithm.
+- **Public key encoding.** `piv-metadata` and `piv-commands` call the value of tag `04` the `DER` encoding of the public
+  key. The examples of `piv-metadata` are `86` (a point), or `81` and `82` (modulus and exponent), not a `DER` public
+  key structure. The code follows the examples.
+- **Chaining.** The examples of `piv-attest` and `piv-metadata` answer `9000` to each part and still send `GET
+  RESPONSE`. Transport is the caller's.
+- **`U2F` wrapper length.** The echo example of `u2f-commands` wraps a 13-byte (`0x0D`) inner command and gives its
+  length as `0B`. Nothing is built from it.
 - No versioned specification for the management or OTP interface was found, and no prose description of the OTP HID
   feature-report protocol.
 
@@ -210,4 +264,5 @@ Still open:
 | 2026-12-21 | Three subagents: Yubico pages located (HTML digests); RFC 4226 Appendix D, RFC 6238 Appendix B, errata, SP 800-73pt2-5 §3 | candidates for D2 recorded; still nothing Yubico served |
 | 2026-12-23 | `primarysource yubico sync` (eleven pages, all fetched); read the sections listed above | Yubico sources served; rungs 1 to 5 can be anchored; one tag conflict open |
 | 2026-12-24 | `piv-attestation`, `piv-commands` (parts above), `gnupg:openpgp-card` §4.4.1, §4.4.2, §4.4.3.8, §5; searches of the `yubico` pages for management parameters and `PIV` length forms; `nist:sp800-166§9.1` again | attestation extension values and attestation key data built; management, `GET VERSION` and length forms unchanged |
+| 2026-12-25 | `piv-auth-mgmt`, `piv-metadata`, `piv-version`, `piv-attest`, `u2f-commands` whole; `piv-commands` (parts above), `X.690` §8.3 | authentication framing, metadata values, `GET VERSION`, serial extension built; `AES` set-key and `NFC` write tag open |
 | 2026-12-23 | Rung 1: `ykoath`, `piv-extensions` and `ykdef` whole; `config-reference` Concepts | identifier tables built; NFC tag conflict still open |

@@ -47,7 +47,8 @@ const fn command(instruction: Instruction, p1: u8, p2: u8, data: Vec<u8>) -> Com
 
 /// Replace the management key. **Overwrites** the current one. Needs management key
 /// authentication. A touch requirement is only available on `YubiKey` 4 and 5. The key is sent as
-/// `Triple-DES`; the `AES` keys of firmware 5.4.2 and later are not built.
+/// `Triple-DES`. Firmware 5.4.2 and later also takes `AES` keys, but no page read gives the data of
+/// this command for one, so that is not built.
 #[must_use]
 pub fn set_management_key(key: &[u8; MANAGEMENT_KEY_LENGTH], touch: ManagementKeyTouch) -> Command {
     let mut data = vec![SET_MANAGEMENT_KEY_ALGORITHM, SLOT_MANAGEMENT_KEY, 24];
@@ -69,8 +70,9 @@ pub fn set_management_key(key: &[u8; MANAGEMENT_KEY_LENGTH], touch: ManagementKe
 /// replaces the factory attestation key, which cannot be brought back
 /// (`yubico:piv-attestation§Implementation`). Needs management key authentication.
 ///
-/// `algorithm` is `PIV`'s algorithm byte; the page lists no values. A policy of `None` adds no
-/// entry. Policies are only available on `YubiKey` 4 and 5.
+/// `algorithm` is `PIV`'s algorithm byte; the page lists no values. That the ones `GET METADATA`
+/// reports ([`KeyAlgorithm`](super::KeyAlgorithm)) are the same is an inference. A policy of `None`
+/// adds no entry. Policies are only available on `YubiKey` 4 and 5.
 ///
 /// # Errors
 ///
@@ -111,7 +113,8 @@ pub fn import_key(
     ))
 }
 
-/// Ask for the version of the `PIV` implementation. The page does not give the answer's layout.
+/// Ask for the version; read the answer with
+/// [`parse_version`](super::response::parse_version).
 #[must_use]
 pub fn get_version() -> Command {
     command(Instruction::GetVersion, 0x00, 0x00, Vec::new())
@@ -138,7 +141,10 @@ pub fn set_pin_retries(pin_retries: u8, puk_retries: u8) -> Command {
 }
 
 /// Ask for an attestation certificate, `DER` encoded `X.509`, for a key generated on the device in
-/// `slot`. The answer is the certificate itself. `YubiKey` 4.3 and 5.
+/// `slot`. The answer is the certificate itself, which may take `GET RESPONSE` to fetch whole.
+/// `YubiKey` 4.3 and 5. The device signs a new certificate with the key in slot `f9` each time.
+/// [`is_attestable_slot`](super::is_attestable_slot) says which slots the pages list; this does not
+/// check.
 #[must_use]
 pub fn attest(slot: u8) -> Command {
     command(Instruction::Attest, slot, 0x00, Vec::new())

@@ -1,9 +1,11 @@
 //! Yubico's additions to `PIV`. Source: `yubico:piv-extensions`, read whole.
 //!
 //! Standard `PIV` commands and status words are not here: they belong to `cardkit`. The two
-//! status words below are the ones Yubico's per-command pages give for its own commands.
+//! status words below are the ones Yubico's per-command pages give for its own commands. The one
+//! exception is [`auth`]: management key authentication as Yubico's page gives it.
 
 pub mod attestation;
+pub mod auth;
 mod ber;
 pub mod command;
 pub mod response;
@@ -78,6 +80,14 @@ pub const SLOT_MANAGEMENT_KEY: u8 = 0x9b;
 /// The attestation key slot.
 pub const SLOT_ATTESTATION: u8 = 0xf9;
 
+/// Whether `ATTEST` can name `slot`: `9a`, `9c`, `9d`, `9e` and `82` to `95`
+/// (`yubico:piv-commands`, "Create attestation statement"). The list in `yubico:piv-attest` differs:
+/// it has `93` where `83` belongs; see `docs/sources.md`.
+#[must_use]
+pub const fn is_attestable_slot(slot: u8) -> bool {
+    matches!(slot, 0x9a | 0x9c | 0x9d | 0x9e | 0x82..=0x95)
+}
+
 codes! {
     /// `PIN` policy values (`piv-extensions§PIN POLICY`).
     PinPolicy {
@@ -121,6 +131,44 @@ codes! {
         DefaultValue = 0x05,
         /// Retries left.
         Retries = 0x06,
+    }
+}
+
+codes! {
+    /// Values of [`MetadataTag::Algorithm`] (`yubico:piv-metadata`).
+    KeyAlgorithm {
+        /// The `PIN` or the `PUK`, which have none.
+        PinOrPuk = 0xff,
+        /// `Triple-DES`.
+        TripleDes = 0x03,
+        /// `AES-128`.
+        Aes128 = 0x08,
+        /// `AES-192`.
+        Aes192 = 0x0a,
+        /// `AES-256`.
+        Aes256 = 0x0c,
+        /// `RSA` 1024.
+        Rsa1024 = 0x06,
+        /// `RSA` 2048.
+        Rsa2048 = 0x07,
+        /// `RSA` 3072.
+        Rsa3072 = 0x05,
+        /// `RSA` 4096.
+        Rsa4096 = 0x16,
+        /// `ECC` P-256.
+        EccP256 = 0x11,
+        /// `ECC` P-384.
+        EccP384 = 0x14,
+    }
+}
+
+codes! {
+    /// Values of [`MetadataTag::Origin`] (`yubico:piv-metadata`).
+    Origin {
+        /// Generated on the device.
+        Generated = 0x01,
+        /// Imported.
+        Imported = 0x02,
     }
 }
 

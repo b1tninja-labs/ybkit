@@ -3,9 +3,12 @@
 use ybkit::Error;
 use ybkit::management::{FormFactor, Line};
 use ybkit::piv::attestation::{self, AttestationExtension};
+use ybkit::piv::auth::{self, ManagementKeyAlgorithm};
 use ybkit::piv::command::{self, Command, PrivateKey};
-use ybkit::piv::response::{self, Metadata};
-use ybkit::piv::{ManagementKeyTouch, PinPolicy, TouchPolicy};
+use ybkit::piv::response::{self, Metadata, PublicKey, Retries};
+use ybkit::piv::{
+    KeyAlgorithm, ManagementKeyTouch, Origin, PinPolicy, TouchPolicy, is_attestable_slot,
+};
 
 fn header(command: &Command) -> [u8; 4] {
     assert_eq!(command.cla, 0x00);
@@ -107,22 +110,95 @@ fn debug_never_shows_key_bytes() {
 
 #[test]
 fn metadata_with_a_long_public_key() {
-    let mut data = vec![0x01, 1, 0xa1, 0x02, 2, 0xb1, 0xb2, 0x03, 1, 0xc1];
+    let mut data = vec![0x01, 1, 0x0c, 0x02, 2, 0x02, 0x03, 0x03, 1, 0x01];
     data.extend([0x04, 0x82, 0x01, 0x2c]);
     data.extend([0x77; 300]);
-    data.extend([0x05, 1, 0xd1, 0x06, 2, 0xe1, 0xe2]);
+    data.extend([0x05, 1, 0x01, 0x06, 2, 9, 4]);
     assert_eq!(
         response::parse_metadata(&data),
         Ok(Metadata {
-            algorithm: Some(vec![0xa1]),
-            policy: Some(vec![0xb1, 0xb2]),
-            origin: Some(vec![0xc1]),
+            algorithm: Some(KeyAlgorithm::Aes256),
+            policy: Some((PinPolicy::Once, TouchPolicy::Cached)),
+            origin: Some(Origin::Generated),
             public_key: Some(vec![0x77; 300]),
-            default_value: Some(vec![0xd1]),
-            retries: Some(vec![0xe1, 0xe2]),
+            default_value: Some(true),
+            retries: Some(Retries {
+                total: 9,
+                remaining: 4
+            }),
         })
     );
     assert_eq!(response::parse_metadata(&[]), Ok(Metadata::default()));
+}
+
+/// The management key and `PIN` examples of `yubico:piv-metadata`.
+#[test]
+fn metadata_examples_of_the_page() {
+    assert_eq!(
+        response::parse_metadata(&[1, 1, 0x03, 2, 2, 0, 1, 5, 1, 0]),
+        Ok(Metadata {
+            algorithm: Some(KeyAlgorithm::TripleDes),
+            policy: Some((PinPolicy::Default, TouchPolicy::Never)),
+            default_value: Some(false),
+            ..Metadata::default()
+        })
+    );
+    assert_eq!(
+        response::parse_metadata(&[1, 1, 0xff, 5, 1, 1, 6, 2, 5, 5]),
+        Ok(Metadata {
+            algorithm: Some(KeyAlgorithm::PinOrPuk),
+            default_value: Some(true),
+            retries: Some(Retries {
+                total: 5,
+                remaining: 5
+            }),
+            ..Metadata::default()
+        })
+    );
+}
+
+#[test]
+fn key_algorithm_codes_are_those_of_the_metadata_page() {
+    let codes: Vec<u8> = KeyAlgorithm::ALL.iter().map(|a| a.code()).collect();
+    assert_eq!(
+        codes,
+        [
+            0xff, 0x03, 0x08, 0x0a, 0x0c, 0x06, 0x07, 0x05, 0x16, 0x11, 0x14
+        ]
+    );
+}
+
+#[test]
+fn public_keys_are_an_rsa_pair_or_a_point() {
+    let mut rsa = vec![0x81, 0x82, 0x01, 0x00];
+    rsa.extend([0xc3; 256]);
+    rsa.extend([0x82, 3, 1, 0, 1]);
+    assert_eq!(
+        response::parse_public_key(&rsa),
+        Ok(PublicKey::Rsa {
+            modulus: &[0xc3; 256],
+            exponent: &[1, 0, 1]
+        })
+    );
+    assert_eq!(
+        response::parse_public_key(&[0x86, 2, 4, 9]),
+        Ok(PublicKey::Ec { point: &[4, 9] })
+    );
+    for (data, error) in [
+        (&[][..], Error::Truncated),
+        (&[0x81, 1, 9], Error::Truncated),
+        (&[0x30, 0], Error::UnknownTag(0x30)),
+        (
+            &[0x81, 1, 9, 0x86, 0],
+            Error::UnexpectedTag {
+                expected: 0x82,
+                found: 0x86,
+            },
+        ),
+        (&[0x86, 1, 4, 0], Error::BadValue(0x04)),
+    ] {
+        assert_eq!(response::parse_public_key(data), Err(error), "{data:02x?}");
+    }
 }
 
 #[test]
@@ -135,9 +211,144 @@ fn malformed_metadata_is_refused() {
         (&[0x04, 0x80], Error::UnsupportedLength(0x80)),
         (&[0x04, 0x83, 0, 0, 1, 0], Error::UnsupportedLength(0x83)),
         (&[0x07, 0], Error::UnknownTag(0x07)),
-        (&[0x01, 0, 0x01, 0], Error::DuplicateTag(0x01)),
+        (&[0x01, 1, 3, 0x01, 1, 3], Error::DuplicateTag(0x01)),
+        (&[0x01, 0], Error::BadValue(0x01)),
+        (&[0x01, 1, 0x04], Error::BadValue(0x01)),
+        (&[0x02, 1, 1], Error::BadValue(0x02)),
+        (&[0x02, 2, 4, 1], Error::BadValue(0x02)),
+        (&[0x02, 2, 1, 4], Error::BadValue(0x02)),
+        (&[0x03, 1, 0], Error::BadValue(0x03)),
+        (&[0x05, 1, 2], Error::BadValue(0x05)),
+        (&[0x06, 1, 5], Error::BadValue(0x06)),
     ] {
         assert_eq!(response::parse_metadata(data), Err(error), "{data:02x?}");
+    }
+}
+
+/// The example of `yubico:piv-version`.
+#[test]
+fn version_is_three_bytes() {
+    assert_eq!(response::parse_version(&[5, 2, 4]), Ok([5, 2, 4]));
+    for wrong in [&[5, 2][..], &[5, 2, 4, 0]] {
+        assert_eq!(response::parse_version(wrong), Err(Error::BadValue(0xfd)));
+    }
+}
+
+/// The extension values in the example certificate of `yubico:piv-attest`.
+#[test]
+fn attestation_values_of_the_example_certificate() {
+    assert_eq!(
+        attestation::parse_firmware_version(&[0x05, 0x02, 0x04]),
+        Ok([5, 2, 4])
+    );
+    assert_eq!(
+        attestation::parse_serial_number(&[0x02, 0x04, 0x00, 0xae, 0x17, 0xfb]),
+        Ok(0x00ae_17fb)
+    );
+    assert_eq!(
+        attestation::parse_policy(&[0x03, 0x01]),
+        Ok((PinPolicy::Always, TouchPolicy::Never))
+    );
+    assert_eq!(
+        attestation::parse_form_factor(&[0x01]),
+        Ok((FormFactor::KeychainUsbA, Line::Standard))
+    );
+}
+
+#[test]
+fn an_attestation_serial_number_is_a_der_integer_of_32_bits() {
+    let parse = attestation::parse_serial_number;
+    assert_eq!(parse(&[2, 1, 0]), Ok(0));
+    assert_eq!(parse(&[2, 5, 0, 0xff, 0xff, 0xff, 0xff]), Ok(u32::MAX));
+    for bad in [
+        &[][..],
+        &[2, 0],
+        &[4, 1, 1],
+        &[2, 2, 1],
+        &[2, 1, 1, 1],
+        &[2, 1, 0x80],
+        &[2, 2, 0, 1],
+        &[2, 5, 1, 0, 0, 0, 0],
+    ] {
+        assert_eq!(parse(bad), Err(Error::BadValue(7)), "{bad:02x?}");
+    }
+}
+
+#[test]
+fn attestable_slots_are_the_four_and_the_twenty_retired() {
+    let listed: Vec<u8> = (0..=0xff).filter(|&s| is_attestable_slot(s)).collect();
+    let mut expected: Vec<u8> = (0x82..=0x95).collect();
+    expected.extend([0x9a, 0x9c, 0x9d, 0x9e]);
+    assert_eq!(listed, expected);
+}
+
+/// The headers and first calls of `yubico:piv-auth-mgmt`; the other bytes are invented.
+#[test]
+fn management_key_authentication_is_framed() {
+    let algorithms: Vec<u8> = ManagementKeyAlgorithm::ALL
+        .iter()
+        .map(|a| a.code())
+        .collect();
+    assert_eq!(algorithms, [0x03, 0x08, 0x0a, 0x0c]);
+    let aes = ManagementKeyAlgorithm::Aes192;
+
+    let single = auth::request_challenge(aes);
+    assert_eq!(header(&single), [0x00, 0x87, 0x0a, 0x9b]);
+    assert_eq!(single.data, [0x7c, 2, 0x81, 0]);
+    let mutual = auth::request_mutual_challenge(ManagementKeyAlgorithm::TripleDes);
+    assert_eq!(header(&mutual), [0x00, 0x87, 0x03, 0x9b]);
+    assert_eq!(mutual.data, [0x7c, 2, 0x80, 0]);
+
+    let answer = auth::answer_challenge(aes, &[0x11; 8]).unwrap();
+    assert_eq!(header(&answer), [0x00, 0x87, 0x0a, 0x9b]);
+    let mut expected = vec![0x7c, 0x0a, 0x82, 0x08];
+    expected.extend([0x11; 8]);
+    assert_eq!(answer.data, expected);
+
+    let answer = auth::answer_mutual_challenge(aes, &[0x11; 8], &[0x22; 8]).unwrap();
+    assert_eq!(header(&answer), [0x00, 0x87, 0x0a, 0x9b]);
+    let mut expected = vec![0x7c, 0x16, 0x80, 0x08];
+    expected.extend([0x11; 8]);
+    expected.extend([0x81, 0x08]);
+    expected.extend([0x22; 8]);
+    expected.extend([0x82, 0x00]);
+    assert_eq!((answer.data.len(), &answer.data), (0x18, &expected));
+    assert_eq!(auth::AUTHENTICATE_FAILED, 0x6982);
+}
+
+#[test]
+fn authentication_answers_are_one_value_in_a_template() {
+    let framed = |tag| {
+        let mut data = vec![0x7c, 0x0a, tag, 0x08];
+        data.extend([0x33; 8]);
+        data
+    };
+    let value: &[u8] = &[0x33; 8];
+    assert_eq!(auth::parse_challenge(&framed(0x81)), Ok(value));
+    assert_eq!(auth::parse_mutual_challenge(&framed(0x80)), Ok(value));
+    assert_eq!(auth::parse_yubikey_response(&framed(0x82)), Ok(value));
+    assert_eq!(
+        auth::parse_challenge(&framed(0x80)),
+        Err(Error::UnexpectedTag {
+            expected: 0x81,
+            found: 0x80
+        })
+    );
+    for (data, error) in [
+        (&[][..], Error::Truncated),
+        (&[0x7c, 3, 0x81, 1], Error::Truncated),
+        (
+            &[0x53, 0],
+            Error::UnexpectedTag {
+                expected: 0x7c,
+                found: 0x53,
+            },
+        ),
+        (&[0x7c, 3, 0x81, 1, 9, 0], Error::BadValue(0x7c)),
+        (&[0x7c, 4, 0x81, 1, 9, 0], Error::BadValue(0x81)),
+        (&[0x7c, 2, 0x81, 0], Error::BadValue(0x81)),
+    ] {
+        assert_eq!(auth::parse_challenge(data), Err(error), "{data:02x?}");
     }
 }
 

@@ -6,7 +6,8 @@ use ybkit::oath::Algorithm;
 use ybkit::otp::config::{ConfigSlot, ExtFlag, SlotConfig, TicketFlag, configure};
 use ybkit::otp::status::{Status, read_status};
 use ybkit::piv::command::{self, PrivateKey};
-use ybkit::piv::{ManagementKeyTouch, PinPolicy, TouchPolicy, response};
+use ybkit::piv::response::Retries;
+use ybkit::piv::{KeyAlgorithm, ManagementKeyTouch, PinPolicy, TouchPolicy, response};
 
 type Hmac = fn(Algorithm, &[u8], &[u8]) -> Vec<u8>;
 
@@ -82,7 +83,7 @@ fn piv_and_otp_reads_change_nothing() {
 
     piv(&mut device, &command::get_serial());
     otp(&mut device, &read_status());
-    assert_eq!(device.piv(&command::get_version()), Err(Refusal::Version));
+    piv(&mut device, &command::get_version());
     assert_eq!(
         device.piv(&command::attest(0x9a)),
         Err(Refusal::Certificate)
@@ -393,4 +394,78 @@ fn nothing_secret_is_shown_or_kept() {
     for secret in ["238", "231", "ee, ee", "e7, e7"] {
         assert!(!shown.contains(secret), "{shown}");
     }
+}
+
+#[test]
+fn get_version_answers_with_the_firmware() {
+    let mut device = with_firmware([5, 4, 3]);
+    let data = piv(&mut device, &command::get_version());
+    assert_eq!(response::parse_version(&data), Ok([5, 4, 3]));
+    assert_eq!(device.piv(&raw(0xfd, 0, 1, &[])), Err(Refusal::Form));
+}
+
+#[test]
+fn metadata_is_answered_only_for_what_was_set() {
+    let mut device = device();
+    for slot in [0x80, 0x81, 0x9b] {
+        let ask = command::get_metadata(slot);
+        assert_eq!(device.piv(&ask), Err(Refusal::Metadata), "{slot:02x}");
+    }
+    piv(&mut device, &command::set_pin_retries(5, 6));
+    for (slot, total) in [(0x80, 5), (0x81, 6)] {
+        let data = piv(&mut device, &command::get_metadata(slot));
+        let metadata = response::parse_metadata(&data).unwrap();
+        assert_eq!(metadata.algorithm, Some(KeyAlgorithm::PinOrPuk));
+        assert_eq!(metadata.default_value, Some(true));
+        let retries = Retries {
+            total,
+            remaining: total,
+        };
+        assert_eq!(metadata.retries, Some(retries));
+    }
+    for (touch, policy) in [
+        (ManagementKeyTouch::Never, TouchPolicy::Never),
+        (ManagementKeyTouch::Always, TouchPolicy::Always),
+        (ManagementKeyTouch::Cached, TouchPolicy::Cached),
+    ] {
+        piv(
+            &mut device,
+            &command::set_management_key(&[0xee; 24], touch),
+        );
+        let data = piv(&mut device, &command::get_metadata(0x9b));
+        let metadata = response::parse_metadata(&data).unwrap();
+        assert_eq!(metadata.algorithm, Some(KeyAlgorithm::TripleDes));
+        assert_eq!(metadata.policy, Some((PinPolicy::Default, policy)));
+        assert_eq!(metadata.default_value, Some(false));
+        assert_eq!((metadata.origin, metadata.retries), (None, None));
+    }
+    device.block_pin_and_puk();
+    let data = piv(&mut device, &command::get_metadata(0x80));
+    let retries = response::parse_metadata(&data).unwrap().retries;
+    assert_eq!(retries.map(|r| (r.total, r.remaining)), Some((5, 0)));
+}
+
+#[test]
+fn metadata_and_attest_keep_to_the_listed_slots_and_firmware() {
+    let mut device = device();
+    for slot in [0x82, 0x83, 0x95, 0x9a, 0x9e, 0xf9] {
+        let ask = command::get_metadata(slot);
+        assert_eq!(device.piv(&ask), Err(Refusal::Metadata), "{slot:02x}");
+    }
+    for slot in [0x00, 0x81, 0x96, 0x9b, 0xf9] {
+        let attest = command::attest(slot);
+        assert_eq!(device.piv(&attest), Err(Refusal::Slot), "{slot:02x}");
+    }
+    for slot in [0x82, 0x83, 0x93, 0x95, 0x9a, 0x9c, 0x9d, 0x9e] {
+        let attest = command::attest(slot);
+        assert_eq!(device.piv(&attest), Err(Refusal::Certificate), "{slot:02x}");
+    }
+    assert_eq!(device.piv(&command::get_metadata(0x96)), Err(Refusal::Slot));
+    let mut old = with_firmware([5, 2, 9]);
+    assert_eq!(
+        old.piv(&command::get_metadata(0x9b)),
+        Err(Refusal::Firmware)
+    );
+    let mut older = with_firmware([4, 2, 9]);
+    assert_eq!(older.piv(&command::attest(0x9a)), Err(Refusal::Firmware));
 }
