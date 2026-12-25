@@ -3,6 +3,7 @@
 //! Standard `PIV` commands and status words are not here: they belong to `cardkit`. The two
 //! status words below are the ones Yubico's per-command pages give for its own commands.
 
+pub mod attestation;
 mod ber;
 pub mod command;
 pub mod response;

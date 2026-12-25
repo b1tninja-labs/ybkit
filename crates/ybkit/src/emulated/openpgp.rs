@@ -4,16 +4,17 @@
 //! Only the commands of [`crate::openpgp`] are answered. `VERIFY` is not emulated, so the caller
 //! states what it would have established: see [`OpenPgpAccess`]. No key is kept and **no
 //! certificate is made**: attestation is refused, and so is reading the factory attestation
-//! certificate, which this device does not have. No reset is emulated, so a permanent touch policy
-//! and a replaced attestation certificate stay.
+//! certificate, which this device does not have. The data objects of the attestation key are kept
+//! as written; its factory values are not given, so reading one never written is refused. No reset
+//! is emulated, so a permanent touch policy and a replaced attestation certificate stay.
 
 use std::fmt;
 
 use super::{Emulated, Refusal, Response, SUCCESS};
 use crate::Command;
 use crate::openpgp::{
-    self, ATTEST_CLA, ATTEST_INS, ATTESTATION_CERTIFICATE, AttestedKey, GET_DATA,
-    MAX_CERTIFICATE_LENGTH, PUT_DATA, SECURITY_STATUS_NOT_SATISFIED, SELECT, SELECT_DATA,
+    self, ATTEST_CLA, ATTEST_INS, ATTESTATION_CERTIFICATE, AttestationKeyData, AttestedKey,
+    GET_DATA, MAX_CERTIFICATE_LENGTH, PUT_DATA, SECURITY_STATUS_NOT_SATISFIED, SELECT, SELECT_DATA,
     TouchPolicy, TouchTarget,
 };
 
@@ -50,6 +51,8 @@ pub(super) struct OpenPgp {
     certificates: [Vec<u8>; 3],
     /// `None` while it is the factory one.
     attestation_certificate: Option<Vec<u8>>,
+    /// In the order of the data objects `DA` to `DD`; `None` while never written.
+    key_data: [Option<Vec<u8>>; 4],
     /// In the order of the data objects `D6` to `D9`.
     touch: [TouchPolicy; 4],
 }
@@ -59,6 +62,7 @@ impl Default for OpenPgp {
         Self {
             certificates: Default::default(),
             attestation_certificate: None,
+            key_data: Default::default(),
             touch: [TouchPolicy::Disabled; 4],
         }
     }
@@ -75,6 +79,10 @@ impl fmt::Debug for OpenPgp {
                 "replaced_attestation_certificate_length",
                 &self.attestation_certificate.as_ref().map(Vec::len),
             )
+            .field(
+                "attestation_key_data_lengths",
+                &self.key_data.each_ref().map(|v| v.as_ref().map(Vec::len)),
+            )
             .field("touch", &self.touch)
             .finish()
     }
@@ -86,6 +94,15 @@ const fn touch_index(target: TouchTarget) -> usize {
         TouchTarget::Decryption => 1,
         TouchTarget::Authentication => 2,
         TouchTarget::Attestation => 3,
+    }
+}
+
+const fn key_data_index(item: AttestationKeyData) -> usize {
+    match item {
+        AttestationKeyData::Algorithm => 0,
+        AttestationKeyData::Fingerprint => 1,
+        AttestationKeyData::CaFingerprint => 2,
+        AttestationKeyData::GenerationDate => 3,
     }
 }
 
@@ -192,6 +209,13 @@ impl<H> Emulated<H> {
             self.since(SLOTS_FIRMWARE)?;
             let replaced = self.state.openpgp.attestation_certificate.as_ref();
             replaced.ok_or(Refusal::Certificate)?.clone()
+        } else if let Some(item) = AttestationKeyData::from_code(command.p2) {
+            if *command != openpgp::get_attestation_key_data(item) {
+                return Err(Refusal::Form);
+            }
+            self.since(ATTESTATION_FIRMWARE)?;
+            let written = self.state.openpgp.key_data[key_data_index(item)].as_ref();
+            written.ok_or(Refusal::KeyData)?.clone()
         } else {
             let target = TouchTarget::from_code(command.p2).ok_or(Refusal::Form)?;
             if *command != openpgp::get_touch_policy(target) {
@@ -224,6 +248,16 @@ impl<H> Emulated<H> {
                 return Ok(Response::status(SECURITY_STATUS_NOT_SATISFIED));
             }
             self.state.openpgp.attestation_certificate = Some(command.data.clone());
+        } else if let Some(item) = AttestationKeyData::from_code(command.p2) {
+            let built = openpgp::put_attestation_key_data(item, &command.data);
+            if built.ok().as_ref() != Some(command) {
+                return Err(Refusal::Form);
+            }
+            self.since(ATTESTATION_FIRMWARE)?;
+            if !self.openpgp_access.pw3 {
+                return Ok(Response::status(SECURITY_STATUS_NOT_SATISFIED));
+            }
+            self.state.openpgp.key_data[key_data_index(item)] = Some(command.data.clone());
         } else {
             let target = TouchTarget::from_code(command.p2).ok_or(Refusal::Form)?;
             let policy = command.data.first().copied();

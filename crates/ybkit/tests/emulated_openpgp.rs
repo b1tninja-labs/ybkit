@@ -3,7 +3,7 @@
 use ybkit::Command;
 use ybkit::emulated::{Emulated, OpenPgpAccess, Refusal, Response, Settings};
 use ybkit::oath::Algorithm;
-use ybkit::openpgp::{self, AttestedKey, TouchPolicy, TouchTarget};
+use ybkit::openpgp::{self, AttestationKeyData, AttestedKey, TouchPolicy, TouchTarget};
 
 type Hmac = fn(Algorithm, &[u8], &[u8]) -> Vec<u8>;
 
@@ -122,6 +122,49 @@ fn a_replaced_attestation_certificate_is_read_back() {
 }
 
 #[test]
+fn attestation_key_data_is_kept_apart_once_written() {
+    let mut device = device();
+    for (item, byte) in AttestationKeyData::ALL.iter().copied().zip(1..) {
+        let read = openpgp::get_attestation_key_data(item);
+        assert_eq!(device.openpgp(&read), Err(Refusal::KeyData));
+        let width = match item {
+            AttestationKeyData::Algorithm => 6,
+            AttestationKeyData::GenerationDate => 4,
+            _ => 20,
+        };
+        let value = vec![byte; width];
+        let put = openpgp::put_attestation_key_data(item, &value).unwrap();
+        ok(&mut device, &put);
+        assert_eq!(ok(&mut device, &read), value);
+    }
+    let first = openpgp::get_attestation_key_data(AttestationKeyData::Algorithm);
+    assert_eq!(ok(&mut device, &first), [1; 6]);
+}
+
+#[test]
+fn attestation_key_data_needs_pw3_firmware_and_a_documented_width() {
+    let item = AttestationKeyData::Fingerprint;
+    let put = openpgp::put_attestation_key_data(item, &[7; 20]).unwrap();
+    let read = openpgp::get_attestation_key_data(item);
+
+    let mut old = with_firmware([5, 1, 9]);
+    for command in [&put, &read] {
+        assert_eq!(old.openpgp(command), Err(Refusal::Firmware), "{command:?}");
+    }
+
+    let mut device = with_firmware([5, 2, 0]);
+    let before = device.state().clone();
+    let mut short = put.clone();
+    short.data.pop();
+    assert_eq!(device.openpgp(&short), Err(Refusal::Form));
+    device.set_openpgp_access(OpenPgpAccess::default());
+    assert_eq!(device.openpgp(&put).unwrap().status, 0x6982);
+    assert_eq!(*device.state(), before);
+    device.set_openpgp_access(ADMIN);
+    ok(&mut device, &put);
+}
+
+#[test]
 fn writes_need_pw3() {
     let mut device = device();
     device.set_openpgp_access(OpenPgpAccess::default());
@@ -227,7 +270,7 @@ fn malformed_commands_change_nothing() {
         changed(set(), |c| c.data[1] = 0),
         changed(set(), |c| c.data.truncate(1)),
         changed(set(), |c| c.p1 = 1),
-        changed(set(), |c| c.p2 = 0xda),
+        changed(set(), |c| c.p2 = 0xde),
         changed(put_certificate(&[0x30]), |c| c.data.clear()),
         changed(put_certificate(&[0x30]), |c| c.data = vec![0; 2049]),
     ];

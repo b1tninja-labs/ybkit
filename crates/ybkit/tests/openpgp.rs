@@ -1,7 +1,8 @@
 //! The `OpenPGP` commands, byte for byte against the pages. All certificate bytes are invented.
 
 use ybkit::openpgp::{
-    self, AttestedKey, MAX_CERTIFICATE_LENGTH, TouchPolicy, TouchTarget, parse_touch_policy,
+    self, AttestationKeyData, AttestedKey, MAX_CERTIFICATE_LENGTH, TouchPolicy, TouchTarget,
+    parse_generation_date, parse_touch_policy,
 };
 use ybkit::{Command, Error};
 
@@ -84,5 +85,44 @@ fn touch_policies_are_written_and_read() {
     );
     for bad in [&[][..], &[0x01], &[0x05, 0x20], &[0x01, 0x20, 0x00]] {
         assert_eq!(parse_touch_policy(target, bad), Err(Error::BadValue(0xd6)));
+    }
+}
+
+#[test]
+fn attestation_key_data_is_read_and_written_at_its_width() {
+    for (item, tag, width) in [
+        (AttestationKeyData::Algorithm, 0xda, 6),
+        (AttestationKeyData::Fingerprint, 0xdb, 20),
+        (AttestationKeyData::CaFingerprint, 0xdc, 20),
+        (AttestationKeyData::GenerationDate, 0xdd, 4),
+    ] {
+        assert_eq!(
+            bytes(&openpgp::get_attestation_key_data(item)),
+            [0x00, 0xca, 0x00, tag]
+        );
+        let value = vec![0x11; width];
+        let put = openpgp::put_attestation_key_data(item, &value).unwrap();
+        assert_eq!(bytes(&put), [&[0x00, 0xda, 0x00, tag][..], &value].concat());
+        assert_eq!(
+            openpgp::put_attestation_key_data(item, &[]),
+            Err(Error::BadValue(tag))
+        );
+        if item != AttestationKeyData::Algorithm {
+            for wrong in [width - 1, width + 1] {
+                assert_eq!(
+                    openpgp::put_attestation_key_data(item, &vec![0x11; wrong]),
+                    Err(Error::BadValue(tag))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_generation_date_of_zero_is_not_specified() {
+    assert_eq!(parse_generation_date(&[0; 4]), Ok(None));
+    assert_eq!(parse_generation_date(&[1, 2, 3, 4]), Ok(Some(0x0102_0304)));
+    for bad in [&[0; 3][..], &[0; 5]] {
+        assert_eq!(parse_generation_date(bad), Err(Error::BadValue(0xdd)));
     }
 }

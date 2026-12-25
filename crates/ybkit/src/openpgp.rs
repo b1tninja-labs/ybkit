@@ -12,8 +12,9 @@ mod command;
 pub(crate) use command::{GET_DATA, PUT_DATA, SELECT, SELECT_DATA};
 
 pub use command::{
-    attest, get_attestation_certificate, get_certificate, get_touch_policy,
-    put_attestation_certificate, select, select_certificate, set_touch_policy,
+    attest, get_attestation_certificate, get_attestation_key_data, get_certificate,
+    get_touch_policy, put_attestation_certificate, put_attestation_key_data, select,
+    select_certificate, set_touch_policy,
 };
 
 use crate::Error;
@@ -37,6 +38,8 @@ pub const ATTESTATION_KEY_CRT: [u8; 5] = [0xb6, 0x03, 0x84, 0x01, ATTESTATION_KE
 /// The status word for a command not allowed because a password was not checked
 /// (`openpgp-card§7.9`).
 pub const SECURITY_STATUS_NOT_SATISFIED: u16 = 0x6982;
+/// The width of the two fingerprints of the attestation key (`openpgp-card§4.4.1`).
+pub const FINGERPRINT_LENGTH: usize = 20;
 /// The second byte of a user interaction flag: the card has a button.
 const BUTTON: u8 = 0x20;
 
@@ -105,7 +108,8 @@ codes! {
 }
 
 codes! {
-    /// Data objects describing the attestation key. They are named, not read or written, here.
+    /// Data objects describing the attestation key (`pgp-attestation`; widths from
+    /// `openpgp-card§4.4.1`).
     AttestationKeyData {
         /// Algorithm attributes.
         Algorithm = 0xda,
@@ -150,6 +154,18 @@ codes! {
 
 /// The arc the extensions of an attestation statement sit under.
 pub const ATTESTATION_OID_ARC: &str = "1.3.6.1.4.1.41482.5";
+
+/// Read the generation date of the attestation key: seconds since 1970, big-endian. `None` for
+/// zero, which means "not specified" (`openpgp-card§4.4.1`).
+///
+/// # Errors
+///
+/// When there are not four bytes.
+pub fn parse_generation_date(data: &[u8]) -> Result<Option<u32>, Error> {
+    <[u8; 4]>::try_from(data)
+        .map(|bytes| Some(u32::from_be_bytes(bytes)).filter(|&seconds| seconds != 0))
+        .map_err(|_| Error::BadValue(AttestationKeyData::GenerationDate.code()))
+}
 
 /// Read the two bytes of a user interaction flag.
 ///

@@ -24,7 +24,7 @@ with their columns intact; none was compared with the page in a browser.
 | `otp-configure-slot` | sdk-manual | `ffdfd1f571ff` | Command APDU info, Data: Configuration structure, Response APDU info, Examples |
 | `ykdef` | source | `c0ca58a5c187` | the whole header |
 | `oath-commands` | sdk-manual | `797e93ac4ef2` | Types; the rest searched, not read |
-| `piv-commands` | sdk-manual | `2ec2d307d8df` | fetched; outline only |
+| `piv-commands` | sdk-manual | `2ec2d307d8df` | from "Verify" on, searched; Create attestation statement, Get Data, Encoded certificate, Import Asymmetric read |
 | `piv-attestation` | reference | `eba19cc5e671` | Implementation and the other subsections |
 | `otp-read-status` | sdk-manual | `d1aea9a53d32` | Command APDU info, Response APDU info, Examples |
 
@@ -100,8 +100,8 @@ fetched. Read: `yubico:pgp-attestation` (`77da864a47a8`) and `yubico:openpgp-enh
 interaction flag rows of §4.4.1 and §4.4.2. Neither Yubico page says which `PIN`, if any, must be verified
 before the attestation instruction. No terms were read for the GnuPG documents.
 
-Not built: `VERIFY` and the other standard commands, the `KDF`, algorithm attributes, import and generation of the
-attestation key, and parsing a statement certificate. No status words are listed by the Yubico pages.
+Not built: `VERIFY` and the other standard commands, the `KDF`, the algorithm attributes of the three standard keys,
+import and generation of the attestation key, and parsing a statement certificate. No status words are listed by the Yubico pages.
 
 **Emulated after** (`emulated/openpgp.rs`), with `gnupg:openpgp-card` §4.4.3.6, §7.2 and §7.9 also read. Attestation is
 refused and writes no statement; reading the factory attestation certificate is refused, since the device has none; a
@@ -121,6 +121,35 @@ status word. No factory reset is emulated. Assumed, because no page states it:
   `00` to `02`, so what `P1` that is stays unsettled.
 - A selected later occurrence is kept until another object is read or written; after that the read is refused.
 - Selecting the application again keeps `PW3`, and `PIV` and `OATH` do not deselect it.
+
+**Added 2026-12-24:** the attestation key's data objects `DA` to `DD`, from `pgp-attestation`, with
+`gnupg:openpgp-card` §4.4.1 (widths, the date's meaning of zero), §4.4.2 and §5 (write needs `PW3`; §5 extracts as
+running text, so its read column was not relied on beyond these four). The page does not say whether `DB` to `DD` are
+among the objects §4.4.1 marks in cursive as not readable alone (the extraction keeps no type style); each is read
+alone here. An empty write is refused (§4.4.2: it deletes). Emulator assumptions: the four need firmware 5.2 (the
+page's date for attestation); a value never written is refused, since the factory ones are not given; writing one
+leaves the other three; no key is held, so the wipe `openpgp-enhancements` describes for changed attributes is not
+modelled.
+
+## What the PIV attestation module took
+
+On 2026-12-24, `piv/attestation.rs` from `piv-attestation§Implementation`: the arc, the six extensions, the firmware
+version, policy and form-factor values. Not decoded: the serial number ("encoded as an integer", with no encoding
+detail) and the two presence-only certification marks have no reader. The page does not say whether an extension value
+wraps its bytes in another `DER` type, so the functions take the bytes alone. Finding an extension in the `X.509`
+certificate is left to the caller. The `53`/`70`/`71`/`FE` certificate object of `piv-commands§Encoded certificate` is
+standard `PIV` `GET DATA`, which is `cardkit`'s, and is not parsed here.
+
+## Looked for again, 2026-12-24
+
+Nothing served settles these, so they stay open: a `CCID` `P1`/`P2` for management `0x1d` and `0x1c` (the `00 00`
+that `set-device-info`, `get-device-info` and `bio-mpe` show belong to the `U2F` instruction `C3`, the `OTP` slot
+read and the reset instruction `1F`); a second source for the `NFC` write tag or for reboot, which shares `0x0c` with
+it; the `GET VERSION` answer (`piv-commands` names a firmware version and links to a page that is not served); and
+whether Yubico's `PIV` entries use the `81`/`82` length forms.
+
+Seen and not acted on: the `YubiKey` 4.3.7 example in `get-device-info§Examples` has one-byte capability fields,
+which `DeviceInfo::parse` refuses. `config-reference` describes the format for series 5 and above.
 
 ## Gaps, searched 2026-12-23
 
@@ -144,7 +173,7 @@ Still open:
 | OTP `HID` report framing | not found on a current page; `usb:device-class-definition-hid-111§7.2` is only the generic requests |
 | `NFC` write tag | `0x0e` is confirmed for reading only |
 | `AES` management keys (firmware 5.4.2) | `piv-commands` gives key lengths, no algorithm bytes |
-| `PIV` `GET VERSION` and attestation answers | `piv-commands` links to per-command pages that are not served |
+| `PIV` `GET VERSION` answer | `piv-commands` links to a per-command page that is not served |
 | Other `PIV` status words | only the pages above were read; `VERIFY` belongs to `cardkit` |
 
 ## Open questions from the reading
@@ -180,4 +209,5 @@ Still open:
 | 2026-12-20 | Rung 0: `primarysource_collections`; searches for YubiKey/Yubico in card, usb, nist, fido; info for RFC 4226, RFC 6238, SP 800-73pt2-5, USB CCID 1.1; read RFC 4226 §5.3, RFC 6238 §5, SP 800-73pt2-5 §3 (head) | no Yubico source served; generic anchors located |
 | 2026-12-21 | Three subagents: Yubico pages located (HTML digests); RFC 4226 Appendix D, RFC 6238 Appendix B, errata, SP 800-73pt2-5 §3 | candidates for D2 recorded; still nothing Yubico served |
 | 2026-12-23 | `primarysource yubico sync` (eleven pages, all fetched); read the sections listed above | Yubico sources served; rungs 1 to 5 can be anchored; one tag conflict open |
+| 2026-12-24 | `piv-attestation`, `piv-commands` (parts above), `gnupg:openpgp-card` §4.4.1, §4.4.2, §4.4.3.8, §5; searches of the `yubico` pages for management parameters and `PIV` length forms; `nist:sp800-166§9.1` again | attestation extension values and attestation key data built; management, `GET VERSION` and length forms unchanged |
 | 2026-12-23 | Rung 1: `ykoath`, `piv-extensions` and `ykdef` whole; `config-reference` Concepts | identifier tables built; NFC tag conflict still open |

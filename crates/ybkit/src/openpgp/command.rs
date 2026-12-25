@@ -1,8 +1,8 @@
 //! The commands. Each is a header and data for the `OpenPGP` application.
 
 use super::{
-    AID, ATTEST_CLA, ATTEST_INS, ATTESTATION_CERTIFICATE, AttestedKey, BUTTON,
-    MAX_CERTIFICATE_LENGTH, TouchPolicy, TouchTarget,
+    AID, ATTEST_CLA, ATTEST_INS, ATTESTATION_CERTIFICATE, AttestationKeyData, AttestedKey, BUTTON,
+    FINGERPRINT_LENGTH, MAX_CERTIFICATE_LENGTH, TouchPolicy, TouchTarget,
 };
 use crate::Command;
 use crate::Error;
@@ -71,6 +71,36 @@ pub fn put_attestation_certificate(der: &[u8]) -> Result<Command, Error> {
         return Err(Error::BadValue(ATTESTATION_CERTIFICATE));
     }
     Ok(command(0, PUT_DATA, 0, ATTESTATION_CERTIFICATE, der))
+}
+
+/// Read one of the objects describing the attestation key.
+#[must_use]
+pub fn get_attestation_key_data(item: AttestationKeyData) -> Command {
+    command(0, GET_DATA, 0, item.code(), &[])
+}
+
+/// Write one of the objects describing the attestation key. Needs `PW3`. **Writing
+/// [`AttestationKeyData::Algorithm`] can destroy the key:** a key that no longer matches its
+/// attributes is wiped (`openpgp-enhancements`), and **the factory one can never be restored.**
+/// The attributes are sent as given (`openpgp-card§4.4.3.9`); `curve25519` is not allowed for
+/// this key and is not checked here. An empty value is refused, since it would delete the object.
+///
+/// # Errors
+///
+/// When `value` is empty, or is not [`FINGERPRINT_LENGTH`] bytes for a fingerprint or four for the
+/// date.
+pub fn put_attestation_key_data(item: AttestationKeyData, value: &[u8]) -> Result<Command, Error> {
+    let fits = match item {
+        AttestationKeyData::Algorithm => !value.is_empty(),
+        AttestationKeyData::Fingerprint | AttestationKeyData::CaFingerprint => {
+            value.len() == FINGERPRINT_LENGTH
+        }
+        AttestationKeyData::GenerationDate => value.len() == 4,
+    };
+    if !fits {
+        return Err(Error::BadValue(item.code()));
+    }
+    Ok(command(0, PUT_DATA, 0, item.code(), value))
 }
 
 /// Read a user interaction flag; see [`super::parse_touch_policy`].

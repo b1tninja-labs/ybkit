@@ -1,7 +1,8 @@
 //! The data that comes back (`yubico:piv-extensions`), without the status word.
 //!
-//! The page gives no layout for the `GET VERSION` answer, and an attestation answer is a
-//! certificate, so neither is read here.
+//! No page gives a layout for the `GET VERSION` answer, so it is not read here. An attestation
+//! answer is a certificate; the values of its Yubico extensions are read by
+//! [`attestation`](super::attestation).
 
 use super::{MetadataTag, ber};
 use crate::Error;

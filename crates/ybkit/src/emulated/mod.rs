@@ -102,6 +102,9 @@ pub enum Refusal {
     /// `PIV` or `OpenPGP` attestation, or reading the factory `OpenPGP` attestation certificate:
     /// no certificate is made.
     Certificate,
+    /// Reading `OpenPGP` attestation key data that was never written: the factory values are not
+    /// given.
+    KeyData,
     /// `PIV` `GET METADATA`: the widths and codes of its values are not given.
     Metadata,
     /// `PIV` `GET SERIAL` on a device with no serial number set.

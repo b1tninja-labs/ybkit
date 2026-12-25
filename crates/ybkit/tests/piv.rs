@@ -1,6 +1,8 @@
 //! Yubico's `PIV` commands and answers. All key bytes are invented.
 
 use ybkit::Error;
+use ybkit::management::{FormFactor, Line};
+use ybkit::piv::attestation::{self, AttestationExtension};
 use ybkit::piv::command::{self, Command, PrivateKey};
 use ybkit::piv::response::{self, Metadata};
 use ybkit::piv::{ManagementKeyTouch, PinPolicy, TouchPolicy};
@@ -155,4 +157,48 @@ fn serial_is_four_bytes_big_endian() {
 fn a_cached_touch_for_the_management_key_is_fd() {
     let cached = command::set_management_key(&[0xde; 24], ManagementKeyTouch::Cached);
     assert_eq!((cached.p1, cached.p2), (0xff, 0xfd));
+}
+
+#[test]
+fn attestation_extensions_sit_under_yubicos_arc() {
+    assert_eq!(attestation::ATTESTATION_OID_ARC, "1.3.6.1.4.1.41482.3");
+    let arcs: Vec<u8> = AttestationExtension::ALL.iter().map(|e| e.code()).collect();
+    assert_eq!(arcs, [3, 7, 8, 9, 10, 11]);
+}
+
+#[test]
+fn attestation_extension_values_are_read_as_the_page_lists_them() {
+    assert_eq!(
+        attestation::parse_firmware_version(&[4, 3, 0]),
+        Ok([4, 3, 0])
+    );
+    for bad in [&[4, 3][..], &[4, 3, 0, 0]] {
+        assert_eq!(
+            attestation::parse_firmware_version(bad),
+            Err(Error::BadValue(3))
+        );
+    }
+    assert_eq!(
+        attestation::parse_policy(&[1, 3]),
+        Ok((PinPolicy::Never, TouchPolicy::Cached))
+    );
+    for bad in [
+        &[][..],
+        &[1],
+        &[0, 1],
+        &[1, 0],
+        &[4, 1],
+        &[1, 4],
+        &[1, 1, 1],
+    ] {
+        assert_eq!(attestation::parse_policy(bad), Err(Error::BadValue(8)));
+    }
+    assert_eq!(
+        attestation::parse_form_factor(&[0x83]),
+        Ok((FormFactor::KeychainUsbC, Line::Fips))
+    );
+    // 06 and 41 are form factors of the management guide that this page does not list.
+    for bad in [&[][..], &[0x00], &[0x06], &[0x41], &[0x01, 0x01]] {
+        assert_eq!(attestation::parse_form_factor(bad), Err(Error::BadValue(9)));
+    }
 }
