@@ -3,7 +3,7 @@
 
 use ybkit::Command;
 use ybkit::emulated::{Emulated, NAME, Refusal, Response, Settings};
-use ybkit::management::read::DeviceInfo;
+use ybkit::management::read::{CapabilityBytes, DeviceInfo};
 use ybkit::management::{CCID_READ_INS, CCID_WRITE_INS};
 use ybkit::oath::Algorithm;
 use ybkit::oath::command::{self, Credential, Factor, Form};
@@ -110,7 +110,7 @@ fn it_says_it_is_emulated() {
     let info = DeviceInfo::parse(&answer.data).unwrap();
     assert_eq!(info.form_factor, Some(0));
     assert_eq!(info.serial, Some(7));
-    assert_eq!(info.enabled_usb, Some([0x02, 0x3f]));
+    assert_eq!(info.enabled_usb, Some(CapabilityBytes::Two([0x02, 0x3f])));
     assert_eq!(info.enabled_nfc, Some([0x00, 0x20]));
     assert_eq!(info.locked, Some(false));
     assert_eq!(info.unknown, []);

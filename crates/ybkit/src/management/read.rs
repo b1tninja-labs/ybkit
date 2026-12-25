@@ -10,16 +10,25 @@
 use super::InfoTag;
 use crate::{Error, tlv};
 
+/// A `USB` capability field as sent. The bytes stay raw: the guide lists the bit values but not the
+/// byte order they are sent in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapabilityBytes {
+    /// One byte, as in the `YubiKey` 4.3.7 example of `yubico:get-device-info`.
+    One(u8),
+    /// Two bytes, as `yubico:set-device-info` lays the field out.
+    Two([u8; 2]),
+}
+
 /// What a device reports. A field the answer did not carry is `None`.
 ///
-/// The capability fields are the two raw bytes: the guide lists the bit values but not the byte
-/// order they are sent in.
+/// The `NFC` capability fields are the two raw bytes; no page shows them any other width.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceInfo {
     /// Applications the `USB` interface supports.
-    pub supported_usb: Option<[u8; 2]>,
+    pub supported_usb: Option<CapabilityBytes>,
     /// Applications enabled on `USB`.
-    pub enabled_usb: Option<[u8; 2]>,
+    pub enabled_usb: Option<CapabilityBytes>,
     /// Applications the `NFC` interface supports.
     pub supported_nfc: Option<[u8; 2]>,
     /// Applications enabled on `NFC`.
@@ -71,13 +80,16 @@ impl DeviceInfo {
             let (tag, value) = tlv::next_full(&mut rest)?;
             let byte = <[u8; 1]>::try_from(value).ok().map(|b| b[0]);
             let pair = <[u8; 2]>::try_from(value).ok();
+            let usb = pair
+                .map(CapabilityBytes::Two)
+                .or(byte.map(CapabilityBytes::One));
             let Some(known) = InfoTag::from_code(tag) else {
                 info.unknown.push((tag, value.to_vec()));
                 continue;
             };
             match known {
-                InfoTag::SupportedUsb => set(&mut info.supported_usb, tag, pair)?,
-                InfoTag::EnabledUsb => set(&mut info.enabled_usb, tag, pair)?,
+                InfoTag::SupportedUsb => set(&mut info.supported_usb, tag, usb)?,
+                InfoTag::EnabledUsb => set(&mut info.enabled_usb, tag, usb)?,
                 InfoTag::SupportedNfc => set(&mut info.supported_nfc, tag, pair)?,
                 InfoTag::EnabledNfc => set(&mut info.enabled_nfc, tag, pair)?,
                 InfoTag::Serial => {

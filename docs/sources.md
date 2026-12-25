@@ -53,7 +53,7 @@ the test vectors. Choices the documents do not settle:
 
 - The management total-length byte is read and written as not counting itself.
 - A tag-length-value length of 128 or more is refused: no document gives a longer form.
-- Capability fields stay two raw bytes, and the HOTP initial counter four: neither byte order is given.
+- Capability fields stay raw bytes (two; `USB` ones may be one), the HOTP initial counter four: no byte order is given.
 - A time-based challenge is `RFC 6238`'s `T`; `ykoath` does not say what the challenge holds.
 - The `PUT` property entry is a tag and a value with no length byte, as its table is laid out. Never checked against
   a device.
@@ -148,8 +148,12 @@ read and the reset instruction `1F`); a second source for the `NFC` write tag or
 it; the `GET VERSION` answer (`piv-commands` names a firmware version and links to a page that is not served); and
 whether Yubico's `PIV` entries use the `81`/`82` length forms.
 
-Seen and not acted on: the `YubiKey` 4.3.7 example in `get-device-info§Examples` has one-byte capability fields,
-which `DeviceInfo::parse` refuses. `config-reference` describes the format for series 5 and above.
+Acted on 2026-12-25: the `YubiKey` 4.3.7 example in `get-device-info§Examples` sends tags `01` and `03` as one byte,
+and `config-reference§Device Information` calls its format compatible with the `YubiKey` 4 one, expanded.
+`DeviceInfo::parse` takes one or two bytes for those two tags alone, raw. No page shows a one-byte `NFC` field.
+The page's annotations do not all match its own dumps (checked the same day): 4.3.7 serial (bytes read 7050602,
+note says 7060602); 5.2.3 total (`2E`, note `2B`), serial (`00 A8 57 9B`, note `00 AB 57 9B`), a trailing `0F 01 00`
+the note leaves out (kept as unknown), and auto-eject `00 0A` noted as 40,960 (big-endian gives 10).
 
 ## Gaps, searched 2026-12-23
 
