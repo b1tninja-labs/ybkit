@@ -1,7 +1,7 @@
 //! Device information and configuration data, over invented messages.
 
 use ybkit::Error;
-use ybkit::management::read::DeviceInfo;
+use ybkit::management::read::{CapabilityBytes, DeviceInfo};
 use ybkit::management::write::WriteRequest;
 
 fn message(entries: &[u8]) -> Vec<u8> {
@@ -19,8 +19,8 @@ fn every_listed_entry_is_read() {
     ]);
     let info = DeviceInfo::parse(&data).unwrap();
     assert_eq!(info.serial, Some(123_456));
-    assert_eq!(info.supported_usb, Some([0x02, 0x3f]));
-    assert_eq!(info.enabled_usb, Some([0x00, 0x3b]));
+    assert_eq!(info.supported_usb, Some(CapabilityBytes::Two([0x02, 0x3f])));
+    assert_eq!(info.enabled_usb, Some(CapabilityBytes::Two([0x00, 0x3b])));
     assert_eq!(info.form_factor, Some(3));
     assert_eq!(info.firmware, Some([5, 4, 3]));
     assert_eq!(info.auto_eject_timeout, Some(300));
@@ -30,6 +30,31 @@ fn every_listed_entry_is_read() {
     assert_eq!(info.supported_nfc, Some([0x02, 0x3b]));
     assert_eq!(info.enabled_nfc, Some([0x00, 0x20]));
     assert_eq!(info.unknown, [(0x7f, vec![9])]);
+}
+
+#[test]
+fn a_usb_capability_field_may_be_one_byte() {
+    let data = message(&[
+        0x01, 1, 0xfe, 0x02, 4, 0x00, 0x01, 0xe2, 0x40, 0x03, 1, 0x3b,
+    ]);
+    let info = DeviceInfo::parse(&data).unwrap();
+    assert_eq!(info.supported_usb, Some(CapabilityBytes::One(0xfe)));
+    assert_eq!(info.enabled_usb, Some(CapabilityBytes::One(0x3b)));
+    assert_eq!(info.serial, Some(123_456));
+}
+
+#[test]
+fn no_other_capability_width_is_accepted() {
+    let parse = |d: &[u8]| DeviceInfo::parse(&message(d)).unwrap_err();
+    for tag in [0x01, 0x03] {
+        assert_eq!(parse(&[tag, 0]), Error::BadValue(tag));
+        assert_eq!(parse(&[tag, 3, 0, 0, 0]), Error::BadValue(tag));
+        assert_eq!(parse(&[tag, 1, 1, tag, 2, 0, 1]), Error::DuplicateTag(tag));
+    }
+    // Only the `USB` fields are shown one byte wide.
+    for tag in [0x0d, 0x0e] {
+        assert_eq!(parse(&[tag, 1, 1]), Error::BadValue(tag));
+    }
 }
 
 #[test]
