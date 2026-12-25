@@ -169,7 +169,7 @@ Still open:
 
 | Gap | Where it stands |
 |---|---|
-| `CRC` of a configuration frame | `ykdef` names a `CRC16` without an algorithm; that it is the passcode's is inference, so the caller supplies it |
+| `CRC` of a configuration | `ykdef` names a `CRC16` without an algorithm. `otp::config::crc` (the passcode's checksum, complemented, low byte first) reproduces the last two bytes of the example in `otp-configure-slot§Examples`; no page says it in words. The `CRC` of a `HID` frame stays unknown |
 | OTP `HID` report framing | not found on a current page; `usb:device-class-definition-hid-111§7.2` is only the generic requests |
 | `NFC` write tag | `0x0e` is confirmed for reading only |
 | `AES` management keys (firmware 5.4.2) | `piv-commands` gives key lengths, no algorithm bytes |

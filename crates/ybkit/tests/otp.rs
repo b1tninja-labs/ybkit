@@ -121,3 +121,15 @@ fn a_checksum_appended_leaves_the_residual() {
         );
     }
 }
+
+/// The data of the example in `yubico:otp-configure-slot§Examples`.
+#[test]
+fn the_crc_reproduces_the_vendor_example() {
+    let mut data = [0; 52];
+    for chunk in data[..16].chunks_mut(4) {
+        chunk.copy_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+    }
+    data[44..50].copy_from_slice(&[0x10, 0x20, 0x20, 0xa0, 0x00, 0x00]);
+    let input: &[u8; ybkit::otp::config::CRC_INPUT_LENGTH] = data[..50].try_into().unwrap();
+    assert_eq!(ybkit::otp::config::crc(input), [0x2a, 0xac]);
+}

@@ -4,8 +4,10 @@
 //! table in `yubico:otp-configure-slot§Data: Configuration structure` (`SDK` manual) omits
 //! `fixedSize` and so totals one byte less than the 52 that page sends; `ykdef` is followed.
 //!
-//! The `CRC` is only named "`CRC16`" by both, with no algorithm and no byte order, so the caller
-//! supplies its two bytes. The `HID` feature-report framing is not in anything read and is not built.
+//! Both only name the `CRC` "`CRC16`". [`crc`] is the passcode's checksum, complemented and stored
+//! low byte first, which reproduces the two bytes the example of
+//! `yubico:otp-configure-slot§Examples` sends. No page says so in words, so the encoders still take
+//! the function from the caller. The `HID` feature-report framing is not in anything read and is not built.
 
 use std::fmt;
 
@@ -25,6 +27,13 @@ pub const ACCESS_CODE_LENGTH: usize = 6;
 pub const CONFIG_LENGTH: usize = 52;
 /// Length of what precedes the `CRC`.
 pub const CRC_INPUT_LENGTH: usize = CONFIG_LENGTH - 2;
+/// The `CRC` of a configuration, to pass to [`SlotConfig::encode`]. Verified against one vendor
+/// example, not stated by any page. It says nothing about the `CRC` of a `HID` frame.
+#[must_use]
+pub fn crc(input: &[u8; CRC_INPUT_LENGTH]) -> [u8; 2] {
+    (!super::checksum(input)).to_le_bytes()
+}
+
 /// `CCID`: `INS` of the configure command.
 pub const CONFIGURE_INS: u8 = 0x01;
 
