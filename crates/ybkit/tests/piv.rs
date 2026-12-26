@@ -413,3 +413,130 @@ fn attestation_extension_values_are_read_as_the_page_lists_them() {
         assert_eq!(attestation::parse_form_factor(bad), Err(Error::BadValue(9)));
     }
 }
+
+/// One `DER` entry, lengths up to 65535.
+fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+    let content = parts.concat();
+    let mut out = vec![tag];
+    match u16::try_from(content.len()).unwrap().to_be_bytes() {
+        [0, low @ 0..=0x7f] => out.push(low),
+        [0, low] => out.extend_from_slice(&[0x81, low]),
+        [high, low] => out.extend_from_slice(&[0x82, high, low]),
+    }
+    out.extend(content);
+    out
+}
+
+/// An extension `1.3.6.1.4.1.41482.` then `last`.
+fn extension(last: &[u8], critical: bool, value: &[u8]) -> Vec<u8> {
+    let oid = [&[0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0xc4, 0x0a][..], last].concat();
+    let flag = if critical {
+        der(0x01, &[&[0xff]])
+    } else {
+        Vec::new()
+    };
+    der(0x30, &[&der(0x06, &[&oid]), &flag, &der(0x04, &[value])])
+}
+
+/// Only the shape of a certificate: invented fields, long enough to need the long length forms.
+fn certificate(extensions: &[Vec<u8>]) -> Vec<u8> {
+    let version = der(0xa0, &[&der(0x02, &[&[2]])]);
+    let serial = der(0x02, &[&[1]]);
+    let filler = der(0x30, &[&[0; 200]]);
+    let list = if extensions.is_empty() {
+        Vec::new()
+    } else {
+        der(0xa3, &[&der(0x30, &[&extensions.concat()])])
+    };
+    let tbs = der(0x30, &[&version, &serial, &filler, &list]);
+    der(0x30, &[&tbs, &der(0x30, &[]), &der(0x03, &[&[0; 300]])])
+}
+
+#[test]
+fn an_attestation_extension_is_found_in_a_certificate() {
+    use AttestationExtension::{Fips, FirmwareVersion, Policy, SerialNumber};
+    let certificate = certificate(&[
+        // The same last arc under another of Yubico's arcs, and one arc deeper.
+        extension(&[5, 3], false, &[9]),
+        extension(&[3, 3, 1], false, &[9]),
+        extension(&[3, 3], false, &[5, 2, 4]),
+        extension(&[3, 8], true, &[2, 3]),
+        extension(&[3, 10], false, &[]),
+    ]);
+    let find = |wanted| attestation::find_extension(&certificate, wanted);
+    assert_eq!(find(FirmwareVersion), Ok(Some(&[5, 2, 4][..])));
+    assert_eq!(find(Policy), Ok(Some(&[2, 3][..])));
+    assert_eq!(find(Fips), Ok(Some(&[][..])));
+    assert_eq!(find(SerialNumber), Ok(None));
+}
+
+#[test]
+fn a_certificate_without_extensions_has_none() {
+    let bare = certificate(&[]);
+    let found = attestation::find_extension(&bare, AttestationExtension::FirmwareVersion);
+    assert_eq!(found, Ok(None));
+}
+
+#[test]
+fn a_certificate_that_is_not_as_rfc_5280_gives_it_is_refused() {
+    let firmware = AttestationExtension::FirmwareVersion;
+    let one = extension(&[3, 3], false, &[5, 2, 4]);
+    let good = certificate(std::slice::from_ref(&one));
+    let find =
+        |data: &[u8]| attestation::find_extension(data, firmware).map(|v| v.map(<[u8]>::len));
+
+    assert_eq!(find(&good), Ok(Some(3)));
+    assert_eq!(
+        find(&certificate(&[one.clone(), one.clone()])),
+        Err(Error::DuplicateTag(3))
+    );
+    for end in 0..good.len() {
+        assert_eq!(find(&good[..end]), Err(Error::Truncated), "{end}");
+    }
+    let mut trailing = good;
+    trailing.push(0);
+    assert_eq!(find(&trailing), Err(Error::BadValue(0x30)));
+    assert_eq!(
+        find(&[0x31, 0]),
+        Err(Error::UnexpectedTag {
+            expected: 0x30,
+            found: 0x31
+        })
+    );
+    // An extension with something after its value.
+    let extra = der(0x30, &[&one[2..], &[0x05, 0x00]]);
+    assert_eq!(find(&certificate(&[extra])), Err(Error::BadValue(0x04)));
+}
+
+#[test]
+fn challenge_widths_are_one_cipher_block() {
+    let widths: Vec<usize> = ManagementKeyAlgorithm::ALL
+        .iter()
+        .map(|a| a.challenge_length())
+        .collect();
+    assert_eq!(widths, [8, 16, 16, 16]);
+}
+
+/// The bytes of `nist:sp800-73pt2-5§A.1`, `AES-128`.
+#[test]
+fn the_aes_authentication_example_of_sp_800_73() {
+    let algorithm = ManagementKeyAlgorithm::Aes128;
+    let request = auth::request_challenge(algorithm);
+    assert_eq!(header(&request), [0x00, 0x87, 0x08, 0x9b]);
+    assert_eq!(request.data, [0x7c, 0x02, 0x81, 0x00]);
+
+    let challenge: Vec<u8> = (1..=16).collect();
+    let answer = [&[0x7c, 0x12, 0x81, 0x10][..], &challenge].concat();
+    assert_eq!(auth::parse_challenge(&answer), Ok(&challenge[..]));
+    assert_eq!(challenge.len(), algorithm.challenge_length());
+
+    let response = [
+        0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x88, 0x77, 0x66, 0x55, 0x22, 0x11, 0x33,
+        0x11,
+    ];
+    let finish = auth::answer_challenge(algorithm, &response).unwrap();
+    assert_eq!(
+        finish.data,
+        [&[0x7c, 0x12, 0x82, 0x10][..], &response].concat()
+    );
+}

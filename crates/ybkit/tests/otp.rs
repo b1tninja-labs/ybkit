@@ -133,3 +133,12 @@ fn the_crc_reproduces_the_vendor_example() {
     let input: &[u8; ybkit::otp::config::CRC_INPUT_LENGTH] = data[..50].try_into().unwrap();
     assert_eq!(ybkit::otp::config::crc(input), [0x2a, 0xac]);
 }
+
+#[test]
+fn a_frame_is_payload_slot_crc_and_zero_filler() {
+    let payload: [u8; 64] = std::array::from_fn(|i| u8::try_from(i).unwrap() + 1);
+    let frame = ybkit::otp::frame(ybkit::otp::Slot::ChallengeHmac2, &payload, [0xaa, 0xbb]);
+    assert_eq!(frame.len(), 70);
+    assert_eq!(frame[..64], payload);
+    assert_eq!(frame[64..], [0x38, 0xaa, 0xbb, 0, 0, 0]);
+}

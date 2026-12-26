@@ -29,6 +29,25 @@ pub const AID: [u8; 8] = [0xa0, 0x00, 0x00, 0x05, 0x27, 0x20, 0x01, 0x01];
 pub const USB_VENDOR_ID: u16 = 0x1050;
 /// Payload bytes in one frame.
 pub const FRAME_PAYLOAD_LENGTH: usize = 64;
+/// Length of a whole frame: payload, slot, `CRC` and three filler bytes (`ykdef`'s `frame_st`,
+/// packed).
+pub const FRAME_LENGTH: usize = FRAME_PAYLOAD_LENGTH + 1 + 2 + 3;
+
+/// Lay out one frame as `ykdef`'s `frame_st` does. **This is not what goes on the wire**: nothing
+/// read says how a frame is split into `HID` feature reports, so that is not built.
+///
+/// `crc` is the two bytes of the `CRC` field in wire order. The caller supplies them: nothing read
+/// gives a frame's `CRC` algorithm, its byte order or the bytes it covers. The filler is written as
+/// zero, which `ykdef` does not require, and how a short payload is padded is the caller's choice.
+/// The result holds whatever secrets the payload does.
+#[must_use]
+pub fn frame(slot: Slot, payload: &[u8; FRAME_PAYLOAD_LENGTH], crc: [u8; 2]) -> [u8; FRAME_LENGTH] {
+    let mut out = [0; FRAME_LENGTH];
+    out[..FRAME_PAYLOAD_LENGTH].copy_from_slice(payload);
+    out[FRAME_PAYLOAD_LENGTH] = slot.code();
+    out[FRAME_PAYLOAD_LENGTH + 1..FRAME_PAYLOAD_LENGTH + 3].copy_from_slice(&crc);
+    out
+}
 
 codes! {
     /// The slot byte of a frame: what the frame asks for.

@@ -6,9 +6,11 @@
 //! Mutual authentication: [`request_mutual_challenge`], [`parse_mutual_challenge`],
 //! [`answer_mutual_challenge`], [`parse_yubikey_response`].
 //!
-//! The page gives eight bytes for every challenge and response, and says nothing of their width for
-//! an `AES` key. So no width is fixed here: a challenge is returned as long as the answer says, and
-//! a response is framed as long as the caller gives it.
+//! The page gives eight bytes for every challenge and response. `PIV`'s own examples of this
+//! command use sixteen for `AES-128` (`nist:sp800-73pt2-5§A.1`, `§A.2`), see
+//! [`ManagementKeyAlgorithm::challenge_length`]. No Yubico page states the width for an `AES` key,
+//! so it is not enforced: a challenge is returned as long as the answer says, and a response is
+//! framed as long as the caller gives it.
 //!
 //! No page read gives the management key a retry counter: a wrong response answers
 //! [`AUTHENTICATE_FAILED`], and `GET METADATA` lists retries for the `PIN` and `PUK` only.
@@ -38,6 +40,21 @@ codes! {
         Aes192 = 0x0a,
         /// `AES-256`.
         Aes256 = 0x0c,
+    }
+}
+
+impl ManagementKeyAlgorithm {
+    /// The bytes in a challenge and in its response: one block of the cipher.
+    ///
+    /// Eight for `Triple-DES` is what `yubico:piv-auth-mgmt` shows. Sixteen for `AES` is the
+    /// block size of `nist:fips197§1`, and `nist:sp800-73pt2-5§A.1` shows it for `AES-128`. That a
+    /// `YubiKey` does the same is an inference, for all three `AES` sizes.
+    #[must_use]
+    pub const fn challenge_length(self) -> usize {
+        match self {
+            Self::TripleDes => 8,
+            Self::Aes128 | Self::Aes192 | Self::Aes256 => 16,
+        }
     }
 }
 

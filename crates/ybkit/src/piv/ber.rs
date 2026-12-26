@@ -2,8 +2,9 @@
 //!
 //! An `RSA` factor or a public key is longer than 127 bytes. `yubico:piv-metadata` gives the forms
 //! for `GET METADATA`: one byte up to 127, then `81 xx` or `82 xx xx` (also `BER-TLV`,
-//! `nist:sp800-166§9.1`). That the data of an import and of an authentication use them too is an
-//! inference; no page read says so.
+//! `nist:sp800-166§9.1`, `X.690` §8.1.3). Authentication is `PIV`'s `GENERAL AUTHENTICATE`, whose
+//! examples use `82 xx xx` inside the `7C` template (`nist:sp800-73pt2-5§A.3`). That the data of an
+//! import, Yubico's own command, uses these forms is an inference; no page read says so.
 
 use crate::Error;
 
