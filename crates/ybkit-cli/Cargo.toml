@@ -1,0 +1,19 @@
+[package]
+name = "ybkit-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Command-line reads of a YubiKey's device information, over ybkit"
+publish = false
+
+[[bin]]
+name = "ybkit"
+path = "src/main.rs"
+doc = false # the library of the same name owns target/doc/ybkit
+
+[dependencies]
+ybkit = { path = "../ybkit" }
+
+[lints]
+workspace = true

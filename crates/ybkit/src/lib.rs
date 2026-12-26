@@ -7,6 +7,7 @@
 
 mod codes;
 mod command;
+pub mod ctaphid;
 pub mod emulated;
 mod error;
 pub mod management;

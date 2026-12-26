@@ -29,6 +29,7 @@ its GitHub issue, so do not reword the start of a row that has an issue; edit af
 | [open] | An in-memory emulated device for rungs 2 to 5 that reports itself as emulated in its device information (rung 6) | `PLAN.md`, "What it must not do" | `crates/ybkit/tests/emulated.rs`, `emulated_piv_otp.rs` (2026-12-25; open: the pages leave device behaviour unsettled, see `docs/sources.md`) |
 | [open] | OpenPGP additions: attestation and the user interaction flags, Yubico's own commands and data objects on the standard card application | `yubico:pgp-attestation`, `yubico:openpgp-enhancements`, `gnupg:openpgp-card§7.2` | `crates/ybkit/tests/openpgp.rs` and `emulated_openpgp.rs` (18 tests pass, 2026-12-24; open: no attestation statement, emulator assumptions in `docs/sources.md`, attestation key not imported or generated) |
 | [open] | Safety rule as a test: enumeration and every read-only call send only commands the documents mark as not consuming a retry (rung 2 onward) | `PLAN.md`, "What it must not do" | `crates/ybkit/tests/emulated.rs` (reads change no emulated state; open: nothing checks a real caller) |
+| [open] | Command-line device information: `ybkit info` sends only `CTAPHID_INIT` and the read, to a device the user names | `fido:ctap-2.3§11.2`, `yubico:config-reference§Reading Information` | `crates/ybkit/tests/ctaphid.rs` (5 tests) and the unit tests of `crates/ybkit-cli` (4 tests), pass 2026-12-25; open: not run against a real device |
 
 ## Open decisions (owner)
 

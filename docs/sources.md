@@ -292,6 +292,18 @@ Looked at and left open:
 | USB-IF CCID Rev 1.1 | `usb` `usb-ccid-1-1` | final, 2005-04, sha256 `bdea660b…9013` | `usb_info` and search hits only (§3, §5.2 headings); no clause read. Neighbour `cardkit` owns CCID framing |
 | PC/SC Parts 1-10, GlobalPlatform 2.3.1 | `card` | not examined beyond a "YubiKey" search | nothing read |
 
+## CTAPHID framing and the `ybkit` command
+
+Added 2026-12-25. `crates/ybkit/src/ctaphid.rs` is from `fido:ctap-2.3`: the two packet layouts (§11.2.4),
+`CTAPHID_INIT` and the broadcast channel (§11.2.9.1.3), `CTAPHID_ERROR` (§11.2.9.1.6) and `CTAPHID_KEEPALIVE`
+(§11.2.9.1.7). The 64-byte packet is what §11.2.4 calls the maximum for full speed; the report descriptor is not read.
+The read itself is `FIDO_READ_COMMAND` (`yubico:config-reference§Reading Information`), sent with no data.
+
+Not from a served document: the report-number byte that precedes a packet on Windows and on a Linux write is
+operating-system `HID` behaviour; the Windows interface-class identifier in `crates/ybkit-cli/src/device.rs` was read
+from this machine's registry. No answer from a real device has been read yet. Without elevation, Windows refused to
+open the `FIDO` interface.
+
 ## Reading log
 
 | Date | What | Result |
