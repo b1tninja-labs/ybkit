@@ -145,7 +145,7 @@ On 2026-12-24, `piv/attestation.rs` from `piv-attestation§Implementation`: the 
 version, policy and form-factor values. Not decoded: the serial number ("encoded as an integer", with no encoding
 detail) and the two presence-only certification marks have no reader. The page does not say whether an extension value
 wraps its bytes in another `DER` type, so the functions take the bytes alone. Finding an extension in the `X.509`
-certificate is left to the caller. The `53`/`70`/`71`/`FE` certificate object of `piv-commands§Encoded certificate` is
+certificate is left to the caller (built since, see "Gaps taken up 2026-12-25"). The `53`/`70`/`71`/`FE` certificate object of `piv-commands§Encoded certificate` is
 standard `PIV` `GET DATA`, which is `cardkit`'s, and is not parsed here.
 The serial number is decoded since 2026-12-25; see the next section.
 
@@ -215,12 +215,45 @@ Still open:
 
 | Gap | Where it stands |
 |---|---|
-| `CRC` of a configuration | `ykdef` names a `CRC16` without an algorithm. `otp::config::crc` (the passcode's checksum, complemented, low byte first) reproduces the last two bytes of the example in `otp-configure-slot§Examples`; no page says it in words. The `CRC` of a `HID` frame stays unknown |
-| OTP `HID` report framing | not found on a current page; `usb:device-class-definition-hid-111§7.2` is only the generic requests |
-| `NFC` write tag | `0x0e` is confirmed for reading only (`u2f-commands` agrees, 2026-12-25) |
+| `CRC` of a configuration | `ykdef` names a `CRC16` without an algorithm. `otp::config::crc` (the passcode's checksum, complemented, low byte first) reproduces the last two bytes of the example in `otp-configure-slot§Examples`; no page says it in words. The `CRC` of a `HID` frame stays unknown: algorithm, byte order and covered bytes |
+| OTP `HID` report framing | the 70-byte frame is `ykdef`'s `frame_st` (built); how it is split into feature reports, and which byte carries the report flags `ykdef` defines, is not found. `usb:device-class-definition-hid-111§7.2` is only the generic requests |
+| `NFC` write tag | `0x0e` is confirmed for reading only (`u2f-commands` agrees, 2026-12-25). See "Gaps taken up 2026-12-25" |
+| `CCID` `P1`/`P2` of management `0x1d` and `0x1c` | not given (see "Looked for again, 2026-12-24") |
+| Long length forms of `IMPORT ASYMMETRIC KEY` | neither `piv-extensions§IMPORT ASYMMETRIC KEY` nor `piv-commands§Import Asymmetric` gives a length form; the latter links to an `APDU` page that is not served |
 | `SET MANAGEMENT KEY` data for an `AES` key (firmware 5.4.2) | algorithm bytes are given for authentication (`piv-auth-mgmt`, `piv-metadata`); no page gives this command for `AES` |
-| Width of an `AES` authentication challenge | `piv-auth-mgmt` shows eight bytes only |
+| Width of an `AES` authentication challenge on a `YubiKey` | `piv-auth-mgmt` shows eight bytes only. The `PIV` standard gives sixteen for `AES-128` (see "Gaps taken up 2026-12-25"); no Yubico page confirms it |
 | Other `PIV` status words | only the pages above were read; `VERIFY` belongs to `cardkit` |
+
+## Gaps taken up 2026-12-25
+
+Read for this: `nist:sp800-73pt2-5` (`fd34a264…ff48f`, as above) §3.2.4 and Appendix A.1 to A.4.1; `nist:fips197§1`;
+`RFC 5280` §4.1 and §4.2 (`rfc` mirror; errata list looked at, none touches these sections' structure);
+`X.690` (02/2021) §8.1.2, §8.1.3, §8.9.1, §8.19, §10.1; `X.680` (02/2021) §8.6 Table 1.
+
+- `piv/attestation.rs`, `find_extension`: the path `Certificate`, `tbsCertificate`, `extensions [3]`, then each
+  `Extension`, from `RFC 5280` §4.1; a repeated extension is refused (§4.2). Run by hand against the example
+  certificate of `yubico:piv-attest` (kept out of the tree): it found firmware, serial, policy and form factor, and
+  the serial parsed. The tests use an invented certificate shape. Nothing is verified.
+- `ManagementKeyAlgorithm::challenge_length`: `nist:sp800-73pt2-5§A.1` and `§A.2` show 16-byte values with `P1`
+  `08` (`AES-128`), `nist:fips197§1` gives a 128-bit block for all three sizes, and `yubico:piv-auth-mgmt` shows 8
+  for its key. That a `YubiKey` uses 16 for `AES` is an inference, so the parsers do not enforce a width. The printed
+  `Lc` bytes of the two appendix tables do not match their data (the collection warns of one); no `Lc` was taken.
+- Long length forms: authentication is `PIV`'s `GENERAL AUTHENTICATE`, whose `§A.3` example uses `82 xx xx` inside
+  `7C`. Import stays inferred.
+- `otp::frame`: `ykdef`'s packed `frame_st` (64 payload, slot, 2 `CRC`, 3 filler). The caller gives the `CRC` bytes.
+  Zero filler is a choice.
+
+Looked at and left open:
+
+- `NFC` write tag: `set-device-info§Full command APDU info`, a write command, lists `0e 02` in its layout, and
+  `u2f-commands` Table 1 names `0E` enabled `NFC`. The same layout lists tags `01`, `04`, `05` and `0d`, which that
+  table describes as things a device reports, so it reads as a copy of the answer's layout. `config-reference§Writing
+  Information` still says `0x0c`. Not written.
+- `SET MANAGEMENT KEY` for `AES`: `piv-commands§Set management key` gives the key lengths (16, 24, 32) and that the
+  command takes the algorithm; `piv-set-mgmt-key` gives the bytes for `Triple-DES` only. `SP 800-73` part 2 was not
+  seen to define this command. Not built.
+- `yubico search` for "feature report", "frame", "CRC", "reboot", "AES management key" and "set management key AES",
+  and `usb search "feature report"`, turned up nothing further.
 
 ## Open questions from the reading
 
@@ -269,4 +302,5 @@ Still open:
 | 2026-12-23 | `primarysource yubico sync` (eleven pages, all fetched); read the sections listed above | Yubico sources served; rungs 1 to 5 can be anchored; one tag conflict open |
 | 2026-12-24 | `piv-attestation`, `piv-commands` (parts above), `gnupg:openpgp-card` §4.4.1, §4.4.2, §4.4.3.8, §5; searches of the `yubico` pages for management parameters and `PIV` length forms; `nist:sp800-166§9.1` again | attestation extension values and attestation key data built; management, `GET VERSION` and length forms unchanged |
 | 2026-12-25 | `piv-auth-mgmt`, `piv-metadata`, `piv-version`, `piv-attest`, `u2f-commands` whole; `piv-commands` (parts above), `X.690` §8.3 | authentication framing, metadata values, `GET VERSION`, serial extension built; `AES` set-key and `NFC` write tag open |
+| 2026-12-25 | open gaps: `SP 800-73` part 2 §3.2.4 and A.1 to A.4.1, `FIPS 197` §1, `RFC 5280` §4.1 and §4.2, `X.690` and `X.680` parts above | attestation extensions located, `AES` challenge width, `OTP` frame layout; `NFC` write tag, `CCID` `P1`/`P2`, `AES` set-key and `HID` reports open |
 | 2026-12-23 | Rung 1: `ykoath`, `piv-extensions` and `ykdef` whole; `config-reference` Concepts | identifier tables built; NFC tag conflict still open |
