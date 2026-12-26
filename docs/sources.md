@@ -301,8 +301,11 @@ The read itself is `FIDO_READ_COMMAND` (`yubico:config-reference§Reading Inform
 
 Not from a served document: the report-number byte that precedes a packet on Windows and on a Linux write is
 operating-system `HID` behaviour; the Windows interface-class identifier in `crates/ybkit-cli/src/device.rs` was read
-from this machine's registry. No answer from a real device has been read yet. Without elevation, Windows refused to
-open the `FIDO` interface.
+from this machine's registry. Without elevation, Windows refused to open the `FIDO` interface.
+
+Run once on 2026-12-25, at the owner's request, against a firmware 5.7.4 key with form-factor byte `0x07`: the answer
+parsed. It carried tags `0x0f`, `0x10`, `0x20` and `0x21`, which `yubico:config-reference` does not list; `ybkit` keeps
+them unread. The answer's serial number is not recorded.
 
 ## Reading log
 
