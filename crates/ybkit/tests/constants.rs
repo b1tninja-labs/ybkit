@@ -156,6 +156,7 @@ fn management_tables() {
             Locked = 0x0a,
             SupportedNfc = 0x0d,
             EnabledNfc = 0x0e,
+            IapDetection = 0x0f,
         ]
     );
     assert_codes!(

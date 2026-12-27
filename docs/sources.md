@@ -304,8 +304,25 @@ operating-system `HID` behaviour; the Windows interface-class identifier in `cra
 from this machine's registry. Without elevation, Windows refused to open the `FIDO` interface.
 
 Run once on 2026-12-25, at the owner's request, against a firmware 5.7.4 key with form-factor byte `0x07`: the answer
-parsed. It carried tags `0x0f`, `0x10`, `0x20` and `0x21`, which `yubico:config-reference` does not list; `ybkit` keeps
-them unread. The answer's serial number is not recorded.
+parsed. It carried tags `0x0f`, `0x10`, `0x20` and `0x21`, which `yubico:config-reference` does not list; `ybkit` then
+kept all four unread (for `0x0f` since, see "Tag 0x0F of the device information"). The answer's serial number is not
+recorded.
+
+Added 2026-12-27: a unit test of `crates/ybkit-cli/src/main.rs` runs `ybkit info` over a fake transport and compares
+every report written: `CTAPHID_INIT` and `FIDO_READ_COMMAND` with no data, nothing else. It opens no device, so the
+opening of the file and its time limit are outside it.
+
+## Tag 0x0F of the device information
+
+Read 2026-12-27: `yubico:u2f-commands§table-1-list-of-deviceinfo-elements` (`9bb727c5df9a`, fetched 2026-12-25). It
+lists `0F` as "iAP Detection", one byte, "currently ignored". `ybkit` names it `InfoTag::IapDetection`, keeps the byte
+and shows it as `iAP detection`.
+
+- The page is about the `U2F` read. **That the tag means the same in the `FIDO` `HID` read `ybkit` sends (and in the
+  `CCID` and `OTP` reads) is an inference**; `yubico:config-reference` does not list it.
+- An `0x0f` entry that is not one byte is kept raw instead of refusing the answer, since the width comes from another
+  read. The value and width the key sent on 2026-12-25 were not recorded, and the key has not been read since.
+- Tags `0x10`, `0x20` and `0x21` are not in that table and stay raw.
 
 ## Reading log
 
@@ -319,3 +336,4 @@ them unread. The answer's serial number is not recorded.
 | 2026-12-25 | `piv-auth-mgmt`, `piv-metadata`, `piv-version`, `piv-attest`, `u2f-commands` whole; `piv-commands` (parts above), `X.690` §8.3 | authentication framing, metadata values, `GET VERSION`, serial extension built; `AES` set-key and `NFC` write tag open |
 | 2026-12-25 | open gaps: `SP 800-73` part 2 §3.2.4 and A.1 to A.4.1, `FIPS 197` §1, `RFC 5280` §4.1 and §4.2, `X.690` and `X.680` parts above | attestation extensions located, `AES` challenge width, `OTP` frame layout; `NFC` write tag, `CCID` `P1`/`P2`, `AES` set-key and `HID` reports open |
 | 2026-12-23 | Rung 1: `ykoath`, `piv-extensions` and `ykdef` whole; `config-reference` Concepts | identifier tables built; NFC tag conflict still open |
+| 2026-12-27 | `u2f-commands`, Table 1 of "Get device info" | tag `0x0f` named (inferred for the `FIDO` read); `0x10`, `0x20`, `0x21` not listed there |

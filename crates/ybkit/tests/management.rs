@@ -142,5 +142,29 @@ fn the_u2f_page_example_is_read() {
     assert_eq!(info.enabled_nfc, Some([2, 0x3f]));
     assert_eq!(info.firmware, Some([5, 4, 2]));
     assert_eq!(info.locked, Some(false));
-    assert_eq!(info.unknown, [(0x0f, vec![0])]);
+    assert_eq!(info.iap_detection, Some(0));
+    assert_eq!(info.unknown, []);
+}
+
+/// `0f` is named from the `U2F` read. The other tags a key has sent stay raw.
+#[test]
+fn the_iap_byte_is_named_and_undocumented_tags_stay_raw() {
+    let data = message(&[0x0f, 1, 7, 0x10, 1, 1, 0x20, 1, 2, 0x21, 1, 3]);
+    let info = DeviceInfo::parse(&data).unwrap();
+    assert_eq!(info.iap_detection, Some(7));
+    assert_eq!(
+        info.unknown,
+        [(0x10, vec![1]), (0x20, vec![2]), (0x21, vec![3])]
+    );
+    assert_eq!(
+        DeviceInfo::parse(&message(&[0x0f, 1, 0, 0x0f, 1, 0])),
+        Err(Error::DuplicateTag(0x0f))
+    );
+}
+
+#[test]
+fn an_iap_entry_of_another_width_is_kept_raw() {
+    let info = DeviceInfo::parse(&message(&[0x0f, 2, 1, 2, 0x0f, 0])).unwrap();
+    assert_eq!(info.iap_detection, None);
+    assert_eq!(info.unknown, [(0x0f, vec![1, 2]), (0x0f, vec![])]);
 }

@@ -6,6 +6,7 @@
 mod device;
 mod report;
 
+use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -25,12 +26,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let result = match args.as_slice() {
-        ["info", "--device", name] => info(name),
-        ["decode", hex] => decode(hex),
-        _ => Err(USAGE.to_owned()),
-    };
-    match result {
+    match run(&args, open_device) {
         Ok(info) => {
             print!("{}", report::render(&info));
             ExitCode::SUCCESS
@@ -42,12 +38,24 @@ fn main() -> ExitCode {
     }
 }
 
-fn info(name: &str) -> Result<DeviceInfo, String> {
-    let path = device::path(name);
-    let mut file = std::fs::OpenOptions::new()
+/// Carry out one command line. `open` is called only by `info`, with the path of the device named.
+fn run<D: Read + Write>(
+    args: &[&str],
+    open: impl FnOnce(&str) -> Result<D, String>,
+) -> Result<DeviceInfo, String> {
+    match args {
+        ["info", "--device", name] => info(name, open),
+        ["decode", hex] => decode(hex),
+        _ => Err(USAGE.to_owned()),
+    }
+}
+
+/// Open the device and start the clock on it.
+fn open_device(path: &str) -> Result<std::fs::File, String> {
+    let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
-        .open(&path)
+        .open(path)
         .map_err(|error| format!("cannot open {path}: {error}"))?;
     // Reads block, and `std` gives no timeout for a device.
     std::thread::spawn(|| {
@@ -55,12 +63,20 @@ fn info(name: &str) -> Result<DeviceInfo, String> {
         eprintln!("the device did not answer in {} s", TIMEOUT.as_secs());
         std::process::exit(1);
     });
+    Ok(file)
+}
+
+fn info<D: Read + Write>(
+    name: &str,
+    open: impl FnOnce(&str) -> Result<D, String>,
+) -> Result<DeviceInfo, String> {
+    let mut transport = open(&device::path(name))?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     // Only has to differ from another program's nonce, not to be secret.
     let nonce = u64::try_from(now.as_nanos() & u128::from(u64::MAX)).unwrap_or_default();
-    let data = device::read_info(&mut file, nonce.to_be_bytes())?;
+    let data = device::read_info(&mut transport, nonce.to_be_bytes())?;
     DeviceInfo::parse(&data).map_err(|error| format!("cannot read the answer: {error}"))
 }
 
@@ -79,4 +95,94 @@ fn decode(hex: &str) -> Result<DeviceInfo, String> {
         .filter_map(|pair| u8::try_from(pair[0] * 16 + pair[1]).ok())
         .collect();
     DeviceInfo::parse(&data).map_err(|error| format!("cannot read the answer: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::io::{Read, Write};
+
+    use ybkit::ctaphid;
+    use ybkit::management::FIDO_READ_COMMAND;
+
+    /// Stands in for a device. It answers `CTAPHID_INIT` with the nonce it was sent, then one read,
+    /// and records every write.
+    #[derive(Default)]
+    struct Fake {
+        written: Vec<Vec<u8>>,
+        reports: VecDeque<[u8; 64]>,
+    }
+
+    impl Read for Fake {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let Some(report) = self.reports.pop_front() else {
+                return Ok(0);
+            };
+            buffer[..report.len()].copy_from_slice(&report);
+            Ok(report.len())
+        }
+    }
+
+    impl Write for Fake {
+        fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+            if self.written.is_empty() {
+                let mut init = [0; 64];
+                init[..7].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, ctaphid::INIT, 0, 17]);
+                init[7..15].copy_from_slice(&buffer[8..16]);
+                init[15..19].copy_from_slice(&[0, 0, 0, 3]);
+                let mut answer = [0; 64];
+                answer[..7].copy_from_slice(&[0, 0, 0, 3, FIDO_READ_COMMAND, 0, 4]);
+                answer[7..11].copy_from_slice(&[3, 0x0a, 1, 1]);
+                self.reports.extend([init, answer]);
+            }
+            self.written.push(buffer.to_vec());
+            Ok(buffer.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// An output report: the report number, zero, then the packet.
+    fn output(start: &[u8]) -> Vec<u8> {
+        let mut report = vec![0; 65];
+        report[1..=start.len()].copy_from_slice(start);
+        report
+    }
+
+    #[test]
+    fn info_sends_only_init_and_the_device_information_read() {
+        let mut fake = Fake::default();
+        let mut opened = Vec::new();
+        let info = super::run(&["info", "--device", "/dev/fake"], |path| {
+            opened.push(path.to_owned());
+            Ok(&mut fake)
+        })
+        .unwrap();
+        assert_eq!(info.locked, Some(true));
+        assert_eq!(opened, ["/dev/fake"]);
+        assert_eq!(fake.written.len(), 2, "{:02x?}", fake.written);
+        // The nonce is the only part that changes from run to run.
+        let mut init = output(&[0xff, 0xff, 0xff, 0xff, 0x86, 0, 8]);
+        init[8..16].copy_from_slice(&fake.written[0][8..16]);
+        assert_eq!(fake.written[0], init);
+        assert_eq!(fake.written[1], output(&[0, 0, 0, 3, 0xc2, 0, 0]));
+    }
+
+    #[test]
+    fn no_other_command_line_opens_a_device() {
+        for args in [
+            &["decode", "00"][..],
+            &["info"],
+            &["info", "--device"],
+            &["info", "--device", "a", "b"],
+            &["write", "--device", "a"],
+            &[],
+        ] {
+            let _ = super::run(args, |_| -> Result<Fake, String> {
+                panic!("{args:?} opened a device")
+            });
+        }
+    }
 }

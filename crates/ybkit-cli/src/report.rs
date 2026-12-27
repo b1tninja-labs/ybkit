@@ -76,6 +76,9 @@ pub fn render(info: &DeviceInfo) -> String {
             if locked { "set" } else { "not set" }.to_owned(),
         ));
     }
+    if let Some(byte) = info.iap_detection {
+        lines.push(("iAP detection", format!("{byte:#04x}")));
+    }
     let mut text = String::new();
     for (label, value) in lines {
         let _ = writeln!(text, "{label:<20}{value}");
@@ -106,5 +109,14 @@ mod tests {
         assert!(line("USB supported").contains("OpenPGP"));
         assert!(!line("USB enabled").contains("OpenPGP"));
         assert!(line("firmware").ends_with("5.7.4"));
+    }
+
+    #[test]
+    fn the_iap_byte_is_named_and_the_next_tag_is_not() {
+        let info = DeviceInfo::parse(&[6, 0x0f, 1, 0, 0x10, 1, 0]).unwrap();
+        assert_eq!(
+            super::render(&info),
+            "iAP detection       0x00\ntag 0x10            [00]\n"
+        );
     }
 }

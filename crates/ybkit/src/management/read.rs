@@ -47,7 +47,10 @@ pub struct DeviceInfo {
     pub device_flags: Option<u8>,
     /// Whether a configuration lock is set.
     pub locked: Option<bool>,
-    /// Entries whose tag the guide does not list, in the order sent.
+    /// The `iAP` detection byte; see [`InfoTag::IapDetection`]. The meaning is taken from the `U2F`
+    /// read, so naming it in another read is an inference.
+    pub iap_detection: Option<u8>,
+    /// Entries whose tag is not named, in the order sent, and any `0x0f` entry that is not one byte.
     pub unknown: Vec<(u8, Vec<u8>)>,
 }
 
@@ -87,6 +90,11 @@ impl DeviceInfo {
                 info.unknown.push((tag, value.to_vec()));
                 continue;
             };
+            // The width of `0x0f` comes from another read, so another width is kept, not refused.
+            if known == InfoTag::IapDetection && byte.is_none() {
+                info.unknown.push((tag, value.to_vec()));
+                continue;
+            }
             match known {
                 InfoTag::SupportedUsb => set(&mut info.supported_usb, tag, usb)?,
                 InfoTag::EnabledUsb => set(&mut info.enabled_usb, tag, usb)?,
@@ -108,6 +116,7 @@ impl DeviceInfo {
                     set(&mut info.challenge_response_timeout, tag, byte)?;
                 }
                 InfoTag::DeviceFlags => set(&mut info.device_flags, tag, byte)?,
+                InfoTag::IapDetection => set(&mut info.iap_detection, tag, byte)?,
                 InfoTag::Locked => {
                     let locked = byte.filter(|b| *b <= 1).map(|b| b == 1);
                     set(&mut info.locked, tag, locked)?;

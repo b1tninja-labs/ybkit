@@ -27,7 +27,8 @@ pub const FIDO_WRITE_COMMAND: u8 = 0xc3;
 pub const LOCK_LENGTH: usize = 16;
 
 codes! {
-    /// Tags of the device-information response (`config-reference§Reading Information`).
+    /// Tags of the device-information response (`config-reference§Reading Information`, and for `0x0f`
+    /// `yubico:u2f-commands§table-1-list-of-deviceinfo-elements`).
     InfoTag {
         /// Applications the `USB` interface supports.
         SupportedUsb = 0x01,
@@ -51,6 +52,9 @@ codes! {
         SupportedNfc = 0x0d,
         /// Applications enabled on `NFC`.
         EnabledNfc = 0x0e,
+        /// `iAP` detection, one byte, "currently ignored". The page lists it for the `U2F` read; that it
+        /// means the same in the `FIDO`, `CCID` and `OTP` reads is an inference.
+        IapDetection = 0x0f,
     }
 }
 
