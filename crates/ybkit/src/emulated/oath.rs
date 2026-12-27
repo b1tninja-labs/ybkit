@@ -87,11 +87,11 @@ fn credential(mut data: &[u8], firmware: [u8; 3]) -> Result<Credential, Stop> {
     };
     let mut properties = 0;
     // A tag and a value with no length byte, as the table lays it out.
-    if let [tag, value, rest @ ..] = data
-        && *tag == Tag::Property.code()
-    {
-        properties = *value;
-        data = rest;
+    if let [tag, value, rest @ ..] = data {
+        if *tag == Tag::Property.code() {
+            properties = *value;
+            data = rest;
+        }
     }
     let mut initial = false;
     if !data.is_empty() {

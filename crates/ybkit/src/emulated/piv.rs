@@ -340,9 +340,7 @@ impl<H> Emulated<H> {
         if !self.state.piv.keys.contains(&from) {
             return Err(Refusal::EmptySlot);
         }
-        if let Some(to) = to
-            && !self.state.piv.keys.insert(to)
-        {
+        if to.is_some_and(|to| !self.state.piv.keys.insert(to)) {
             return Err(Refusal::Occupied);
         }
         self.state.piv.keys.remove(&from);
