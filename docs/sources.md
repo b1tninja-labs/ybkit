@@ -14,24 +14,84 @@ so a citation is the ref plus the fetch date and the page's sha256.
 Read means the named sections below were opened. Everything else in a page is unread. Tables that were read came out
 with their columns intact; none was compared with the page in a browser.
 
-| doc id | Kind | sha256 | Sections read |
-|---|---|---|---|
-| `ykoath` | specification | `44b94628c1a6` | the whole page |
-| `piv-extensions` | specification | `4a4936f9c832` | the whole page |
-| `config-reference` | reference | `e4775437c704` | Concepts, Reading Information, Writing Information |
-| `set-device-info` | sdk-manual | `0b971806ef12` | Full command APDU info, Response APDU info |
-| `otp-commands` | sdk-manual | `51d95dfb1ba4` | Status structure, Commands (a list of links) |
-| `otp-configure-slot` | sdk-manual | `ffdfd1f571ff` | Command APDU info, Data: Configuration structure, Response APDU info, Examples |
-| `ykdef` | source | `c0ca58a5c187` | the whole header |
-| `oath-commands` | sdk-manual | `797e93ac4ef2` | Types; the rest searched, not read |
-| `piv-commands` | sdk-manual | `2ec2d307d8df` | from "Verify" on, searched; Get metadata, Authenticate: management key, Set management key, Create attestation statement, Get Data, Encoded certificate, Import Asymmetric read |
-| `piv-attestation` | reference | `eba19cc5e671` | Implementation and the other subsections |
-| `otp-read-status` | sdk-manual | `d1aea9a53d32` | Command APDU info, Response APDU info, Examples |
-| `piv-auth-mgmt` | sdk-manual | `6cf7afb6b2ec` | the whole page (fetched 2026-12-25) |
-| `piv-metadata` | sdk-manual | `996c7ed6ed91` | the whole page (fetched 2026-12-25) |
-| `piv-version` | sdk-manual | `27947d4b16f8` | the whole page (fetched 2026-12-25) |
-| `piv-attest` | sdk-manual | `6742fd68bf44` | the whole page (fetched 2026-12-25) |
-| `u2f-commands` | sdk-manual | `9bb727c5df9a` | the whole page (fetched 2026-12-25) |
+| doc id | Title | Kind | sha256 | Sections read |
+|---|---|---|---|---|
+| `ykoath` | YKOATH Protocol Specification | specification | `44b94628c1a6` | the whole page |
+| `piv-extensions` | Yubico extensions to PIV | specification | `4a4936f9c832` | the whole page |
+| `config-reference` | YubiKey 5 Series Configuration Reference Guide | reference | `e4775437c704` | the whole page (2026-12-27) |
+| `set-device-info` | Set device info | sdk-manual | `0b971806ef12` | the whole page (2026-12-27) |
+| `otp-commands` | OTP commands and APDUs | sdk-manual | `51d95dfb1ba4` | the whole page (2026-12-27) |
+| `otp-configure-slot` | OTP configure slot | sdk-manual | `ffdfd1f571ff` | the whole page (2026-12-27) |
+| `ykdef` | ykdef.h of yubikey-personalization | source | `c0ca58a5c187` | the whole header |
+| `oath-commands` | OATH commands and APDUs | sdk-manual | `797e93ac4ef2` | the whole page (2026-12-27) |
+| `piv-commands` | PIV commands | sdk-manual | `2ec2d307d8df` | the whole page (2026-12-27) |
+| `piv-attestation` | PIV Attestation | reference | `eba19cc5e671` | the whole page (2026-12-27) |
+| `otp-read-status` | OTP read status | sdk-manual | `d1aea9a53d32` | the whole page (2026-12-27) |
+| `piv-auth-mgmt` | PIV authenticate management key APDU | sdk-manual | `6cf7afb6b2ec` | the whole page (fetched 2026-12-25) |
+| `piv-metadata` | PIV get metadata APDU | sdk-manual | `996c7ed6ed91` | the whole page (fetched 2026-12-25) |
+| `piv-version` | PIV get version APDU | sdk-manual | `27947d4b16f8` | the whole page (fetched 2026-12-25) |
+| `piv-attest` | PIV attest APDU | sdk-manual | `6742fd68bf44` | the whole page (fetched 2026-12-25) |
+| `u2f-commands` | U2F commands and APDUs | sdk-manual | `9bb727c5df9a` | the whole page (fetched 2026-12-25) |
+| `bio-mpe` | YubiKey Bio Multi-protocol Edition | sdk-manual | `283e1bb1f7e2` | the whole page (2026-12-27) |
+| `yubico-otp` | Yubico OTP | sdk-manual | `23695dc8577b` | the whole page (2026-12-27) |
+| `get-device-info` | Get device info | sdk-manual | `ee11cfd6f7ea` | the whole page (2026-12-27) |
+| `piv-verify` | PIV verify APDU | sdk-manual | `02962d530079` | the whole page (2026-12-27) |
+| `piv-reset` | PIV reset APDU | sdk-manual | `8d6707e094c9` | the whole page (2026-12-27) |
+| `piv-set-mgmt-key` | PIV set management key APDU | sdk-manual | `d949061ecc0e` | the whole page (2026-12-27) |
+
+## Pages read whole on 2026-12-27
+
+Fourteen pages that had been read in part, or whose extent was not recorded, were read whole: `config-reference`,
+`set-device-info`, `otp-commands`, `otp-configure-slot`, `otp-read-status`, `oath-commands`, `piv-commands`,
+`piv-attestation`, `bio-mpe`, `yubico-otp`, `get-device-info`, `piv-verify`, `piv-reset` and `piv-set-mgmt-key`. The
+four that the rung 0 row counted as outline only are among them. All were fetched 2026-12-24. None carries a version or
+a date of its own. The `docs.yubico.com` pages say their SDK text covers the V1 .NET SDK only; `config-reference` says
+its format is for the YubiKey 5 Series and above and the Security Key; `piv-attestation` speaks of YubiKey 4.3 and 5.
+Only the served text was read: no linked page, no linked source, and nothing was compared in a browser.
+
+What the reading adds. Nothing here has changed code.
+
+- **OATH type codes and `PUT` layout.** The `oath-commands§Put credential` example sends key byte `0x21` and labels it
+  TOTP with SHA-1, which is `ykoath`'s type `0x20`, not the `0x02` of the manual's own Types table. It sends the
+  property as `78 02`, with no length byte, and its total length (`0x30`) counts it that way. Both agree with what the
+  code does. It is a manual's example, not a device.
+- **OATH `SET CODE` key length.** The `§Set Password` table says key length plus 2; its example sends `73 11` for a
+  16-byte key, which is plus 1. Neither says whether removal is `73 00` or empty data.
+- **OATH short secrets.** `§Put credential` says a secret under 14 bytes is padded with zeros. `ykoath` was not seen to
+  say this, and `oath::put` sends the secret as given.
+- **Require touch on the management key.** `piv-commands§Set management key` says it is available on YubiKey 4 and 5
+  only, which is what the emulator refuses outside of. It gives no firmware for cached touch.
+- **Set PIN retries** needs the management key and the `PIN` (`piv-commands§Set PIN retries`), and resets `PIN` and
+  `PUK` to defaults, as the emulator does.
+- **What consumes a retry.** `piv-commands` and `piv-verify` say so of a wrong `PIN` (Verify, Change reference data),
+  a wrong `PUK` (Change reference data, Reset retry) and a failed biometric match. **No page read says that a read
+  (device information, `GET METADATA`, `GET VERSION`, serial number, OTP status, OATH `LIST`) leaves the counters
+  alone**, and none mentions `CTAPHID_INIT`. The safety row stays open.
+- **`PIV` status words for `VERIFY`** are `63 Cx` (x tries left, at most 15) and `69 83` (blocked). `VERIFY` is
+  `cardkit`'s, so neither is taken.
+- **Tag `0x0F`.** The YubiKey 5.2.3 dump in `get-device-info§Examples`, read over `OTP`, ends `0F 01 00`: one byte, the
+  width `u2f-commands` gives. The page does not name the tag.
+- **`NFC` write tag.** `set-device-info§Full command APDU info` says the lock code is the difference between its data
+  and the `u2f-commands` table, which names `0E` enabled `NFC`. `config-reference§Writing Information`, whole, still
+  says `0x0c`, also the tag of Reset. Not settled.
+- **Bio Multi-protocol keys** share one `PIN` between FIDO and PIV, have no `PUK`, and do not take the PIV reset
+  (`bio-mpe`, `piv-reset`).
+- **Yubico `OTP` passcode** fields, their widths and little-endian order are in `yubico-otp§Components of a Yubico
+  OTP`. This is the passcode, not the slot configuration or the `HID` frame.
+
+Still not given by any of the fourteen: how the OTP frame is split into `HID` reports, the frame or configuration `CRC`
+in words, the `AES` challenge width, the `SET MANAGEMENT KEY` data for `AES` (`piv-commands` gives key lengths 16, 24
+and 32 only), `CCID` `P1`/`P2` of management `0x1d` and `0x1c`, and long length forms of `IMPORT ASYMMETRIC KEY`.
+
+Linked from these pages, not served, and worth asking the owner to import (not fetched, so what they say is unknown).
+All are under `https://docs.yubico.com/yesdk/users-manual/`:
+
+| Page | For which gap |
+|---|---|
+| `application-otp/hid.html` | OTP `HID` report framing |
+| `application-piv/apdu/import-asym.html` | length forms of import |
+| `yubikey-reference/apdu.html` | length forms |
+| `application-piv/pin-puk-mgmt-key.html`, `application-piv/access-control.html` | what consumes a retry, what needs authentication |
 
 ## What rung 1 took
 
@@ -336,4 +396,5 @@ and shows it as `iAP detection`.
 | 2026-12-25 | `piv-auth-mgmt`, `piv-metadata`, `piv-version`, `piv-attest`, `u2f-commands` whole; `piv-commands` (parts above), `X.690` §8.3 | authentication framing, metadata values, `GET VERSION`, serial extension built; `AES` set-key and `NFC` write tag open |
 | 2026-12-25 | open gaps: `SP 800-73` part 2 §3.2.4 and A.1 to A.4.1, `FIPS 197` §1, `RFC 5280` §4.1 and §4.2, `X.690` and `X.680` parts above | attestation extensions located, `AES` challenge width, `OTP` frame layout; `NFC` write tag, `CCID` `P1`/`P2`, `AES` set-key and `HID` reports open |
 | 2026-12-23 | Rung 1: `ykoath`, `piv-extensions` and `ykdef` whole; `config-reference` Concepts | identifier tables built; NFC tag conflict still open |
+| 2026-12-27 | the fourteen pages of "Pages read whole on 2026-12-27" | read whole; `OATH` example bytes agree with the code; `HID` reports, `NFC` write tag, `AES` challenge and set-key, retry safety of reads open |
 | 2026-12-27 | `u2f-commands`, Table 1 of "Get device info" | tag `0x0f` named (inferred for the `FIDO` read); `0x10`, `0x20`, `0x21` not listed there |
