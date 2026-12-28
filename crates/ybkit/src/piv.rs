@@ -6,7 +6,7 @@
 
 pub mod attestation;
 pub mod auth;
-mod ber;
+pub(crate) mod ber;
 pub mod command;
 pub mod response;
 

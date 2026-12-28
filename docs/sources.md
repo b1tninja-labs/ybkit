@@ -109,7 +109,8 @@ interaction flag rows of §4.4.1 and §4.4.2. Neither Yubico page says which `PI
 before the attestation instruction. No terms were read for the GnuPG documents.
 
 Not built: `VERIFY` and the other standard commands, the `KDF`, the algorithm attributes of the three standard keys,
-import and generation of the attestation key, and parsing a statement certificate. No status words are listed by the Yubico pages.
+import and generation of the attestation key, and parsing a statement certificate (built since, see
+"Statement extensions" below). No status words are listed by the Yubico pages.
 
 **Emulated after** (`emulated/openpgp.rs`), with `gnupg:openpgp-card` §4.4.3.6, §7.2 and §7.9 also read. Attestation is
 refused and writes no statement; reading the factory attestation certificate is refused, since the device has none; a
@@ -138,6 +139,24 @@ alone here. An empty write is refused (§4.4.2: it deletes). Emulator assumption
 page's date for attestation); a value never written is refused, since the factory ones are not given; writing one
 leaves the other three; no key is held, so the wipe `openpgp-enhancements` describes for changed attributes is not
 modelled.
+
+**Statement extensions**, added 2026-12-27 (`openpgp/attestation.rs`): `pgp-attestation` (`77da864a47a8`), the table
+under "Implementation", and `openpgp-enhancements` (`d700f8246781`) again, which names no extension. The page gives the
+arc `1.3.6.1.4.1.41482.5`, the eleven last arcs, a type and width for each, and the key source, touch flag and form
+factor values. The path to an extension is `RFC 5280` §4.1, a repeated one is refused (§4.2), and the walk is the one
+`piv/attestation.rs` uses, now in `x509.rs`.
+
+- `RFC 5280` §4.2 says `extnValue` holds the `DER` encoding of a value of the extension's type. The name is read as a
+  `UTF8String` and the integers as `INTEGER` (identifier octets from `X.680` §8.6 Table 1). **That the page's "UTF-8
+  String" and "Integer" are those types is a reading**; no `OpenPGP` statement was seen.
+- Octet strings are taken as a `DER` `OCTET STRING` or bare. **Bare is inferred** from the `PIV` example of
+  `yubico:piv-attest`; each has a fixed width, so the two cannot be confused.
+- Integers over 32 bits or negative are refused; the page gives no range.
+- The form factor is `00` to `05`. The `81` to `85` of the `PIV` page are not on this one and are refused.
+- Not given, so not decoded: the meaning of the `FIPS` and `CSPN` byte, and the epoch and byte order of the generation
+  date (`openpgp-card§4.4.1` gives them for the data object `DD`, not for this extension).
+- Not verified: signature, chain, validity, subject, or the public key against the fingerprint. The tests use an
+  invented certificate shape (`tests/common/mod.rs`).
 
 ## What the PIV attestation module took
 

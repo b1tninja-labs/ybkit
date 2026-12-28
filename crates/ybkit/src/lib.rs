@@ -16,6 +16,7 @@ pub mod openpgp;
 pub mod otp;
 pub mod piv;
 mod tlv;
+mod x509;
 
 pub use command::Command;
 pub use error::Error;

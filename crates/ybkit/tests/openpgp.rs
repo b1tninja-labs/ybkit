@@ -1,8 +1,13 @@
 //! The `OpenPGP` commands, byte for byte against the pages. All certificate bytes are invented.
 
+mod common;
+
+use common::{certificate, der, extension};
+use ybkit::management::{FormFactor, Line};
+use ybkit::openpgp::attestation;
 use ybkit::openpgp::{
-    self, AttestationKeyData, AttestedKey, MAX_CERTIFICATE_LENGTH, TouchPolicy, TouchTarget,
-    parse_generation_date, parse_touch_policy,
+    self, AttestationExtension, AttestationKeyData, AttestedKey, KeySource, MAX_CERTIFICATE_LENGTH,
+    TouchPolicy, TouchTarget, parse_generation_date, parse_touch_policy,
 };
 use ybkit::{Command, Error};
 
@@ -124,5 +129,159 @@ fn a_generation_date_of_zero_is_not_specified() {
     assert_eq!(parse_generation_date(&[1, 2, 3, 4]), Ok(Some(0x0102_0304)));
     for bad in [&[0; 3][..], &[0; 5]] {
         assert_eq!(parse_generation_date(bad), Err(Error::BadValue(0xdd)));
+    }
+}
+
+#[test]
+fn a_statement_extension_is_found_under_the_openpgp_arc_only() {
+    let certificate = certificate(&[
+        // The `PIV` arc with the same last arc, and one arc deeper.
+        extension(&[3, 3], false, &[9]),
+        extension(&[5, 3, 1], false, &[9]),
+        extension(&[5, 3], false, &[5, 2, 4]),
+        extension(&[5, 11], true, &[1]),
+    ]);
+    let find = |wanted| attestation::find_extension(&certificate, wanted);
+    assert_eq!(
+        find(AttestationExtension::Version),
+        Ok(Some(&[5, 2, 4][..]))
+    );
+    assert_eq!(find(AttestationExtension::Cspn), Ok(Some(&[1][..])));
+    assert_eq!(find(AttestationExtension::SerialNumber), Ok(None));
+}
+
+#[test]
+fn a_statement_with_an_extension_twice_is_refused() {
+    let one = extension(&[5, 4], false, &[0; 20]);
+    let twice = certificate(&[one.clone(), one]);
+    assert_eq!(
+        attestation::find_extension(&twice, AttestationExtension::Fingerprint),
+        Err(Error::DuplicateTag(4))
+    );
+}
+
+#[test]
+fn a_cardholder_name_is_a_utf8_string() {
+    let name = der(0x0c, &["Doe<<Jos\u{e9}".as_bytes()]);
+    assert_eq!(
+        attestation::parse_cardholder_name(&name),
+        Ok("Doe<<Jos\u{e9}")
+    );
+    let long = der(0x0c, &[&[b'a'; 200]]);
+    assert_eq!(
+        attestation::parse_cardholder_name(&long).map(str::len),
+        Ok(200)
+    );
+    assert_eq!(attestation::parse_cardholder_name(&[0x0c, 0]), Ok(""));
+    for bad in [
+        &[][..],
+        b"Doe",
+        &[0x04, 1, b'a'],
+        &[0x0c, 2, b'a'],
+        &[0x0c, 1, b'a', b'b'],
+        &[0x0c, 1, 0xff],
+    ] {
+        assert_eq!(
+            attestation::parse_cardholder_name(bad),
+            Err(Error::BadValue(1)),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn statement_integers_are_der_integers() {
+    assert_eq!(
+        attestation::parse_key_source(&[2, 1, 0]),
+        Ok(KeySource::Imported)
+    );
+    assert_eq!(
+        attestation::parse_key_source(&[2, 1, 1]),
+        Ok(KeySource::Generated)
+    );
+    for bad in [&[1][..], &[2, 1, 2], &[2, 2, 1, 0]] {
+        assert_eq!(
+            attestation::parse_key_source(bad),
+            Err(Error::BadValue(2)),
+            "{bad:?}"
+        );
+    }
+    let number = [2, 4, 1, 2, 3, 4];
+    assert_eq!(
+        attestation::parse_signature_counter(&number),
+        Ok(0x0102_0304)
+    );
+    assert_eq!(attestation::parse_serial_number(&number), Ok(0x0102_0304));
+    let negative = [2, 1, 0x80];
+    assert_eq!(
+        attestation::parse_signature_counter(&negative),
+        Err(Error::BadValue(6))
+    );
+    assert_eq!(
+        attestation::parse_serial_number(&negative),
+        Err(Error::BadValue(7))
+    );
+}
+
+#[test]
+fn statement_octet_strings_are_read_bare_or_wrapped() {
+    for value in [&[5, 3, 3][..], &[0x04, 3, 5, 3, 3]] {
+        assert_eq!(attestation::parse_version(value), Ok([5, 3, 3]));
+    }
+    let fingerprint: [u8; 20] = std::array::from_fn(|i| u8::try_from(i).unwrap());
+    for value in [fingerprint.to_vec(), der(0x04, &[&fingerprint])] {
+        assert_eq!(attestation::parse_fingerprint(&value), Ok(fingerprint));
+    }
+    for value in [&[1, 2, 3, 4][..], &[0x04, 4, 1, 2, 3, 4]] {
+        assert_eq!(attestation::parse_generation_date(value), Ok([1, 2, 3, 4]));
+    }
+    // Four bytes that look like the start of an octet string are still four bytes.
+    assert_eq!(
+        attestation::parse_generation_date(&[0x04, 2, 7, 7]),
+        Ok([0x04, 2, 7, 7])
+    );
+    for bad in [&[5, 3][..], &[0x04, 2, 5, 3], &[0x0c, 3, 5, 3, 3]] {
+        assert_eq!(attestation::parse_version(bad), Err(Error::BadValue(3)));
+    }
+    assert_eq!(
+        attestation::parse_fingerprint(&[0; 19]),
+        Err(Error::BadValue(4))
+    );
+    assert_eq!(
+        attestation::parse_generation_date(&[0; 5]),
+        Err(Error::BadValue(5))
+    );
+}
+
+#[test]
+fn a_statements_touch_flag_and_form_factor_are_one_listed_byte() {
+    for policy in TouchPolicy::ALL {
+        for value in [&[policy.code()][..], &[0x04, 1, policy.code()]] {
+            assert_eq!(attestation::parse_touch_policy(value), Ok(*policy));
+        }
+    }
+    for bad in [&[][..], &[5], &[1, 0x20]] {
+        assert_eq!(
+            attestation::parse_touch_policy(bad),
+            Err(Error::BadValue(8))
+        );
+    }
+    assert_eq!(attestation::parse_form_factor(&[0]), Ok(None));
+    for (byte, body) in [
+        (1, FormFactor::KeychainUsbA),
+        (2, FormFactor::NanoUsbA),
+        (3, FormFactor::KeychainUsbC),
+        (4, FormFactor::NanoUsbC),
+        (5, FormFactor::KeychainLightningUsbC),
+    ] {
+        for value in [&[byte][..], &[0x04, 1, byte]] {
+            assert_eq!(
+                attestation::parse_form_factor(value),
+                Ok(Some((body, Line::Standard)))
+            );
+        }
+    }
+    for bad in [&[][..], &[6], &[0x81], &[1, 1]] {
+        assert_eq!(attestation::parse_form_factor(bad), Err(Error::BadValue(9)));
     }
 }

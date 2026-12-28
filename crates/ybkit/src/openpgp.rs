@@ -3,10 +3,11 @@
 //! commands that carry them `gnupg:openpgp-card` (version 3.4).
 //!
 //! Signing, deciphering, `PIN` handling and key management are standard card commands and are not
-//! here. Nothing here sends anything, and `VERIFY` with `PW1` or `PW3` is the caller's business.
+//! here. [`attestation`] reads the extensions of a statement certificate. Nothing here sends anything, and `VERIFY` with `PW1` or `PW3` is the caller's business.
 //!
 //! Attestation needs firmware 5.2. Touch caching needs 5.2.3.
 
+pub mod attestation;
 mod command;
 
 pub(crate) use command::{GET_DATA, PUT_DATA, SELECT, SELECT_DATA};
@@ -119,6 +120,16 @@ codes! {
         CaFingerprint = 0xdc,
         /// When it was generated.
         GenerationDate = 0xdd,
+    }
+}
+
+codes! {
+    /// Where an attested key came from: the value of [`AttestationExtension::KeySource`].
+    KeySource {
+        /// Imported, which the page says is not permitted.
+        Imported = 0x00,
+        /// Generated on the device.
+        Generated = 0x01,
     }
 }
 

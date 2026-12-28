@@ -21,7 +21,7 @@ pub(super) fn push(out: &mut Vec<u8>, tag: u8, value: &[u8]) -> Result<(), Error
 }
 
 /// Take one entry off the front of `data`.
-pub(super) fn next<'a>(data: &mut &'a [u8]) -> Result<(u8, &'a [u8]), Error> {
+pub(crate) fn next<'a>(data: &mut &'a [u8]) -> Result<(u8, &'a [u8]), Error> {
     let [tag, first, rest @ ..] = *data else {
         return Err(Error::Truncated);
     };
