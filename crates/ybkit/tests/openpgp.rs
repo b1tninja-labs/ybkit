@@ -285,3 +285,30 @@ fn a_statements_touch_flag_and_form_factor_are_one_listed_byte() {
         assert_eq!(attestation::parse_form_factor(bad), Err(Error::BadValue(9)));
     }
 }
+
+/// `DER` writes a length in the fewest octets (`X.690` §10.1).
+#[test]
+fn a_cardholder_name_with_a_long_form_of_its_length_is_refused() {
+    let short = [&[0x0c, 0x81, 0x7f][..], &[b'a'; 0x7f]].concat();
+    let medium = [&[0x0c, 0x82, 0x00, 0x80][..], &[b'a'; 0x80]].concat();
+    for bad in [
+        &[0x0c, 0x81, 1, b'a'][..],
+        &[0x0c, 0x82, 0, 1, b'a'],
+        &short,
+        &medium,
+    ] {
+        assert_eq!(
+            attestation::parse_cardholder_name(bad),
+            Err(Error::BadValue(1)),
+            "{:?}",
+            &bad[..4]
+        );
+    }
+    for length in [0x7f, 0x80, 0xff, 0x100] {
+        let name = der(0x0c, &[&vec![b'a'; length]]);
+        assert_eq!(
+            attestation::parse_cardholder_name(&name).map(str::len),
+            Ok(length)
+        );
+    }
+}

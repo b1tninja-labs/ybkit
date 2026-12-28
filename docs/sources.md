@@ -54,7 +54,7 @@ What the reading adds. Nothing here has changed code.
 - **OATH type codes and `PUT` layout.** The `oath-commands§Put credential` example sends key byte `0x21` and labels it
   TOTP with SHA-1, which is `ykoath`'s type `0x20`, not the `0x02` of the manual's own Types table. It sends the
   property as `78 02`, with no length byte, and its total length (`0x30`) counts it that way. Both agree with what the
-  code does. It is a manual's example, not a device.
+  code does, and `put_builds_the_example_command_of_the_manual` compares the whole command data with the example. It is a manual's example, not a device.
 - **OATH `SET CODE` key length.** The `§Set Password` table says key length plus 2; its example sends `73 11` for a
   16-byte key, which is plus 1. Neither says whether removal is `73 00` or empty data.
 - **OATH short secrets.** `§Put credential` says a secret under 14 bytes is padded with zeros. `ykoath` was not seen to
@@ -207,7 +207,8 @@ factor values. The path to an extension is `RFC 5280` §4.1, a repeated one is r
 `piv/attestation.rs` uses, now in `x509.rs`.
 
 - `RFC 5280` §4.2 says `extnValue` holds the `DER` encoding of a value of the extension's type. The name is read as a
-  `UTF8String` and the integers as `INTEGER` (identifier octets from `X.680` §8.6 Table 1). **That the page's "UTF-8
+  `UTF8String`, its length in the fewest octets (`X.690` 02/2021 §10.1), and the integers as `INTEGER` (identifier
+  octets from `X.680` §8.6 Table 1). **That the page's "UTF-8
   String" and "Integer" are those types is a reading**; no `OpenPGP` statement was seen.
 - Octet strings are taken as a `DER` `OCTET STRING` or bare. **Bare is inferred** from the `PIV` example of
   `yubico:piv-attest`; each has a fixed width, so the two cannot be confused.

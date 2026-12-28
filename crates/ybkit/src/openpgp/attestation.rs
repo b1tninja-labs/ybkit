@@ -64,7 +64,8 @@ fn octets<const N: usize>(value: &[u8], extension: AttestationExtension) -> Resu
     content.try_into().map_err(|_| bad(extension))
 }
 
-/// Read the cardholder name: a `DER` `UTF8String`. It can be overwritten with `PW3`.
+/// Read the cardholder name: a `DER` `UTF8String`, its length in the fewest octets (`X.690` §10.1).
+/// It can be overwritten with `PW3`.
 ///
 /// # Errors
 ///
@@ -73,9 +74,21 @@ pub fn parse_cardholder_name(value: &[u8]) -> Result<&str, Error> {
     let error = bad(AttestationExtension::CardholderName);
     let mut rest = value;
     match ber::next(&mut rest) {
-        Ok((UTF8_STRING, name)) if rest.is_empty() => std::str::from_utf8(name).map_err(|_| error),
+        Ok((UTF8_STRING, name)) if rest.is_empty() && is_shortest(value.len(), name.len()) => {
+            std::str::from_utf8(name).map_err(|_| error)
+        }
         _ => Err(error),
     }
+}
+
+/// Whether an entry of `entry` bytes writes the length of its `content` bytes in the shortest form.
+const fn is_shortest(entry: usize, content: usize) -> bool {
+    let header = match content {
+        0..=0x7f => 2,
+        0x80..=0xff => 3,
+        _ => 4,
+    };
+    entry - content == header
 }
 
 /// Read where the attested key came from: a `DER` `INTEGER`, 0 or 1.

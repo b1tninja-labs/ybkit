@@ -275,3 +275,32 @@ fn select_names_what_is_wrong_with_a_tag() {
     let twice = response::parse_select(&[0x79, 0, 0x71, 0, 0x74, 0, 0x74, 0]);
     assert_eq!(twice, Err(Error::DuplicateTag(0x74)));
 }
+
+/// The example command of `yubico:oath-commands§Put credential`. The name and the secret are the
+/// sample data that page publishes, not a real account or a real secret.
+#[test]
+fn put_builds_the_example_command_of_the_manual() {
+    let mut key = [0; 14];
+    key[0] = 0x9c;
+    let command = command::put(&Credential {
+        name: b"Microsoft:test@outlook.com",
+        algorithm: Algorithm::HmacSha1,
+        factor: Factor::Totp,
+        digits: 6,
+        key: &key,
+        only_increasing: false,
+        require_touch: true,
+    })
+    .unwrap();
+    assert_eq!(
+        (command.cla, command.ins, command.p1, command.p2),
+        (0x00, 0x01, 0x00, 0x00)
+    );
+    assert_eq!(command.data.len(), 0x30);
+    let example = concat!(
+        "711a4d6963726f736f66743a74657374406f75746c6f6f6b2e636f6d",
+        "731021069c00000000000000000000000000",
+        "7802"
+    );
+    assert_eq!(command.data, hex::<48>(example));
+}
