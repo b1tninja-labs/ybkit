@@ -73,7 +73,7 @@ fn challenge(host: &mut impl Host) -> Result<[u8; CHALLENGE], String> {
 }
 
 /// Encode a command that carries a secret, send it, and wipe both copies.
-fn exchange_secret(
+pub fn exchange_secret(
     card: &mut dyn Transmit,
     mut request: ybkit::Command,
     what: &str,

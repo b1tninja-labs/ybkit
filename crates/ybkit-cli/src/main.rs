@@ -14,6 +14,7 @@ mod fido;
 mod info;
 mod oath;
 mod openpgp;
+mod otp_write;
 mod pcsc;
 mod piv;
 mod report;

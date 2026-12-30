@@ -516,6 +516,37 @@ Choices and inferences:
 - **`KDF` count** above 65 011 712 octets, the most `RFC 4880` can code, is refused.
 - **Nothing here was run against a key.** Every test uses a fake card or `HID` device.
 
+## OTP slot writes and challenge-response
+
+Read 2026-12-29 for `crates/ybkit/src/otp/program.rs` and `crates/ybkit-cli/src/otp_write.rs`. No implementation source
+beyond the header the collection serves was read.
+
+| Source | Sections | Used for |
+|---|---|---|
+| `yubico:ykdef` | the whole header | `config_st`, the ticket, configuration and extended flags, `KEY_SIZE_OATH`, `SHA1_DIGEST_SIZE`, `SHA1_MAX_BLOCK_SIZE`, `SLOT_CHAL_HMAC1`/`2`, `MODHEX_MAP` |
+| `yubico:otp-configure-slot` | the whole page | `00 01 01|03 00 34`, the status answer, "disabled after 5.x" over `USB` `CCID` |
+| `yubico:otp-commands`, `otp-read-status` | the whole pages | the sequence number as the sign of a write; one `APDU` told apart by its first parameter |
+| `yubico:yubico-otp` | §Components of a Yubico OTP | public identity (6 bytes there, up to 16 in `config_st`), private identity, `AES` key |
+| `RFC 2104` | §2, §3 | a secret shorter than the block is padded with zeros, so padding to 20 bytes keeps its `HMAC` |
+
+Inferred, stated by no page read:
+
+- **Where an `HMAC-SHA1` challenge-response secret goes.** `ykdef` gives "key field + first 4 of `UID` field" for
+  `OATH-HOTP` only. The same split is used.
+- **The counter of a new `HOTP` slot.** The two bytes of `uid` after the secret are left zero, taken to start it at 0.
+- **The challenge-response request** `00 01 30|38 00 Lc <challenge>`, unpadded: no served page shows it.
+- **`ModHex` nibble order:** the first character of a pair is the high half.
+- **An access code of zeros** is taken to mean none, and is refused as a new code.
+- **The configuration `CRC`**, as before (see "Gaps").
+
+Choices: every write sets `EXTFLAG_SERIAL_API_VISIBLE` alone among the extended flags; `CFGFLAG_HMAC_LT64` is set unless
+`--full-challenge`; `CR` is appended unless `--no-enter`.
+
+Not built, for want of a page: `static` (no page maps a password or a keyboard layout to the fields), `delete`, `swap`,
+`settings` (the update), `ndef`, presenting an existing access code, and `HID` reports. The pages `otp-commands` links
+for swap, update, challenge-response and NDEF, and `application-otp/hid.html`, `slots.html` and `modhex.html`, would
+settle these if imported. Nothing here was run against a key.
+
 ## Reading log
 
 | Date | What | Result |

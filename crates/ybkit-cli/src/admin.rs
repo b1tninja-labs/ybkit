@@ -12,7 +12,7 @@ use std::io::{Read, Write};
 use zeroize::Zeroizing;
 
 use crate::pcsc::Transmit;
-use crate::{device, fido, info, oath, openpgp, piv};
+use crate::{device, fido, info, oath, openpgp, otp_write, piv};
 
 /// The lines of the usage text for these commands.
 pub const USAGE: &str = "  ybkit readers
@@ -38,11 +38,19 @@ pub const USAGE: &str = "  ybkit readers
   ybkit oath access change --clear  --reader <name>   (remove the password; asks first)
   ybkit fido access change-pin      --device <HID path or Windows instance id>
   ybkit fido credentials list       --device <HID path or Windows instance id>
+  ybkit otp chalresp <1|2> --reader <name> [--generate] [--touch] [--full-challenge]
+                                           [--new-access-code]      (overwrites the slot)
+  ybkit otp hotp     <1|2> --reader <name> [--digits <6|8>] [--no-enter] [--new-access-code]
+                                                                    (overwrites the slot)
+  ybkit otp yubiotp  <1|2> --reader <name> --public-id <modhex> [--generate-private-id]
+                                           [--generate-key] [--no-enter] [--new-access-code]
+                                                                    (overwrites the slot)
+  ybkit otp calculate <1|2> --reader <name> --challenge <hex>
 
 A first FIDO PIN asks for a confirmation word too.
 
-The reader or device must be named. PINs and passwords are read from standard input, never from the
-command line.";
+The reader or device must be named. PINs, passwords, slot secrets and access codes are read from
+standard input, never from the command line; slot secrets and access codes are typed as hexadecimal.";
 
 /// What these commands need from the world, so that a test can stand in for all of it.
 pub trait Host {
@@ -96,6 +104,7 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
             info::oath_code(reader, host)
         }
         ["otp", "info", "--reader", reader] if !reader.is_empty() => info::otp(reader, host),
+        ["otp", verb, ref words @ ..] if verb != "info" => otp_write::run(verb, words, host),
         ["fido", "info", "--device", name] if !name.is_empty() => {
             fido::info(&device::path(name), host)
         }

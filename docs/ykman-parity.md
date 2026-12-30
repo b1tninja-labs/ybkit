@@ -104,17 +104,20 @@ A password-protected application is unlocked with its password, asked for on sta
 
 ## OTP
 
-The `CCID` configure command is built, but `yubico:otp-configure-slot` says configuring over USB `CCID` is disabled
-after firmware 5. On current keys a write needs the HID interface, whose report framing no served page gives.
+Over `CCID` only: no served page gives the `HID` report framing. `yubico:otp-configure-slot` says configuring over
+`USB` `CCID` is disabled after firmware 5, so on a current key over `USB` a write may be refused (not tried).
 
 | `ykman` | `ybkit` | Status | Note |
 |---|---|---|---|
 | `otp info` | `otp info --reader` | done | which byte carries the slot bits is read from an example |
-| `otp yubiotp`, `static` | | library only | `otp::config` with raw flags; `--generate`, keyboard layouts and upload are not built |
-| `otp hotp`, `chalresp` | | library only | the mode flags are not typed; `--totp` input is not built |
-| `otp calculate` (`--totp`, `--digits`) | | needs a specification | |
-| `otp swap`, `delete`, `settings`, `ndef` | | needs a specification | slot bytes are in `ykdef`, the commands' pages are not served |
-| `otp --access-code`, `--new-access-code`, `--delete-access-code` | | needs a specification | presenting an existing access code |
+| `otp yubiotp` | `otp yubiotp <slot> --reader` | done | public identity as `ModHex` (nibble order inferred); `--generate-private-id`, `--generate-key`; no serial-number identity, no upload |
+| `otp static` | | needs a specification | no served page says how a password or keyboard layout goes into the fields |
+| `otp chalresp` | `otp chalresp <slot> --reader` | done | hexadecimal secret or `--generate`, `--touch`; where the secret goes is inferred; no `--totp` input |
+| `otp hotp` | `otp hotp <slot> --reader` | done | hexadecimal secret (no Base32), 20 bytes at most, `--digits`, `--no-enter`; counter starts at zero (inferred), no `--counter`, token identifier or `--identifier` |
+| `otp calculate` | `otp calculate <slot> --reader` | done | a hexadecimal challenge, sent unpadded; the `APDU` is inferred; no `--totp`, `--digits` |
+| `otp delete`, `swap`, `settings`, `ndef` | | needs a specification | the slot bytes are in `ykdef`, the data of these commands is not served |
+| `otp ... --new-access-code` | `--new-access-code` on the three writes | done | `ybkit` cannot present the code afterwards |
+| `otp --access-code`, `--delete-access-code` | | needs a specification | presenting an existing access code |
 
 ## PIV
 

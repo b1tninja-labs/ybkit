@@ -216,6 +216,9 @@ mod info;
 #[path = "secret_tests.rs"]
 mod secrets;
 
+#[path = "otp_write_tests.rs"]
+mod otp_write;
+
 fn go(words: &str, fake: &mut Fake) -> Result<String, String> {
     let words: Vec<&str> = words.split(' ').collect();
     run(&words, fake)

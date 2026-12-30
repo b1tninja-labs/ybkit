@@ -3,7 +3,8 @@
 YubiKey device protocols (management, OTP, OATH, PIV management, FIDO) as typed, I/O-free Rust crates, built from Yubico's published documentation
 
 Status: protocols as typed values with gaps (`ROADMAP.md`), and a command that reads a device, changes and unblocks
-PINs and passwords, lists `FIDO` credentials and resets applications. `docs/ykman-parity.md` sets it beside Yubico's `ykman`.
+PINs and passwords, lists `FIDO` credentials, resets applications and writes OTP slots.
+`docs/ykman-parity.md` sets it beside Yubico's `ykman`.
 
 ## Use
 
@@ -70,6 +71,24 @@ These have been tested against fake devices only, never against a key. Not built
 shorter than eight characters.
 
 Building needs the PC/SC library: on Debian, `libpcsclite-dev`; Windows has it.
+
+## OTP slots
+
+    ybkit otp chalresp <1|2> --reader <name> [--generate] [--touch] [--full-challenge] [--new-access-code]
+    ybkit otp hotp <1|2> --reader <name> [--digits <6|8>] [--no-enter] [--new-access-code]
+    ybkit otp yubiotp <1|2> --reader <name> --public-id <modhex> [--generate-private-id] [--generate-key]
+        [--no-enter] [--new-access-code]
+    ybkit otp calculate <1|2> --reader <name> --challenge <hex>
+
+`chalresp`, `hotp` and `yubiotp` **overwrite the slot**, and what it held cannot be read back. Each asks for
+`OVERWRITE-SLOT-1` (or `-2`) first; `--new-access-code` also asks for `LOCK-SLOT-1`, because `ybkit` cannot give an
+access code afterwards. Secrets and access codes are typed as hexadecimal on standard input, **visible as you type**. A
+generated secret is printed once, after the write.
+
+They go over PC/SC only, and Yubico's page says writing a slot over USB CCID is disabled after firmware 5, so a current
+key on USB may refuse. Tested against fake devices only, never against a key. Where `chalresp` keeps its secret and the
+bytes `calculate` sends are inferred (`docs/sources.md`, "OTP slot writes"): check a slot before relying on it. Not
+built: `static`, `delete`, `swap`, `settings`, an existing access code.
 
 ## Develop
 
