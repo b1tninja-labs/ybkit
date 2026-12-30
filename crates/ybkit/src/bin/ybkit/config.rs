@@ -18,7 +18,7 @@ use ybkit::management::{
     form_factor,
 };
 
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::admin::{Host, apdu, ask, confirm, exchange, select, value};
 use crate::{device, info};
@@ -218,19 +218,22 @@ fn listed(bits: u16) -> String {
     names.join(", ")
 }
 
+/// A lock code, wiped when dropped.
+type Lock = Zeroizing<[u8; LOCK_LENGTH]>;
+
 /// Ask for a lock code. Neither it nor what was typed instead is ever repeated.
-fn ask_lock(host: &mut impl Host, what: &str) -> Result<[u8; LOCK_LENGTH], String> {
+fn ask_lock(host: &mut impl Host, what: &str) -> Result<Lock, String> {
     let typed = ask(host, &format!("{what} (32 hexadecimal digits)"))?;
     lock_code(&typed)
 }
 
-fn lock_code(typed: &str) -> Result<[u8; LOCK_LENGTH], String> {
+fn lock_code(typed: &str) -> Result<Lock, String> {
     let wrong = || "a lock code is 32 hexadecimal digits; nothing was sent".to_owned();
     let typed = typed.trim();
     if typed.len() != 2 * LOCK_LENGTH || !typed.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(wrong());
     }
-    let mut code = [0; LOCK_LENGTH];
+    let mut code = Zeroizing::new([0; LOCK_LENGTH]);
     for (index, byte) in code.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&typed[2 * index..2 * index + 2], 16).map_err(|_| wrong())?;
     }
@@ -265,19 +268,21 @@ fn usb(asked: &Usb<'_>, host: &mut impl Host) -> Result<String, String> {
     } else {
         None
     };
-    session(name, host, |before| plan_usb(asked, before, unlock))
+    session(name, host, move |before| {
+        plan_usb(asked, before, unlock.as_ref())
+    })
 }
 
 /// The settings to send and what the key should report afterwards.
 fn plan_usb(
     asked: &Usb<'_>,
     before: &DeviceInfo,
-    unlock: Option<[u8; LOCK_LENGTH]>,
+    unlock: Option<&Lock>,
 ) -> Result<(WriteRequest, DeviceInfo), String> {
     let mut request = WriteRequest {
         auto_eject_timeout: asked.auto_eject,
         challenge_response_timeout: asked.chalresp,
-        unlock,
+        unlock: unlock.map(|code| **code),
         ..WriteRequest::default()
     };
     let mut after = before.clone();
@@ -389,7 +394,7 @@ fn set_lock_code(args: &[&str], host: &mut impl Host) -> Result<String, String> 
     let unlock = if current {
         let code = ask_lock(host, "Current lock code")?;
         // Nothing can show afterwards that a change took, so a mistyped code is caught here.
-        if !clear && ask_lock(host, "Current lock code again")? != code {
+        if !clear && *ask_lock(host, "Current lock code again")? != *code {
             return Err("the two current lock codes differ; nothing was sent".to_owned());
         }
         Some(code)
@@ -398,24 +403,24 @@ fn set_lock_code(args: &[&str], host: &mut impl Host) -> Result<String, String> 
     };
     // All zero is how the lock is removed (`config-reference§Set Configuration Lock`).
     let new = if clear {
-        [0; LOCK_LENGTH]
+        Zeroizing::new([0; LOCK_LENGTH])
     } else {
         let new = ask_lock(host, "New lock code")?;
-        if new == [0; LOCK_LENGTH] {
+        if *new == [0; LOCK_LENGTH] {
             return Err("all zeros removes the lock; use --clear. Nothing was sent".to_owned());
         }
-        if ask_lock(host, "New lock code again")? != new {
+        if *ask_lock(host, "New lock code again")? != *new {
             return Err("the two new lock codes differ; nothing was sent".to_owned());
         }
         new
     };
-    session(name, host, |before| {
+    session(name, host, move |before| {
         if clear && before.locked == Some(false) {
             return Err("no lock code is set; nothing was written".to_owned());
         }
         let request = WriteRequest {
-            set_lock: Some(new),
-            unlock,
+            set_lock: Some(*new),
+            unlock: unlock.as_deref().copied(),
             ..WriteRequest::default()
         };
         let mut after = before.clone();
@@ -442,11 +447,18 @@ fn session(
     if before.firmware.is_none_or(|[major, ..]| major < 5) {
         return Err("configuration needs firmware 5 or later; nothing was written".to_owned());
     }
-    let (request, expected) = plan(&before)?;
-    if before.locked == Some(true) && request.unlock.is_none() {
+    let (mut request, expected) = plan(&before)?;
+    // The bytes to send are made at once, and the codes wiped out of the request, which the
+    // library cannot do for itself.
+    let payload = request.payload().map(Zeroizing::new);
+    let unlocks = request.unlock.is_some();
+    let sets_code = request.set_lock.is_some_and(|new| new != [0; LOCK_LENGTH]);
+    request.unlock.zeroize();
+    request.set_lock.zeroize();
+    if before.locked == Some(true) && !unlocks {
         return Err("the configuration is locked: add --lock-code. Nothing was written".to_owned());
     }
-    let payload = Zeroizing::new(request.payload().map_err(|error| error.to_string())?);
+    let payload = payload.map_err(|error| error.to_string())?;
     let unknown = "Whether the key took the change is unknown; it is not sent again";
     device::send(&mut transport, channel, FIDO_WRITE_COMMAND, &payload)
         .map_err(|error| format!("{error}. {unknown}"))?;
@@ -470,7 +482,7 @@ fn session(
     }
     // A change from one lock code to another reads the same before and after, and no page says
     // what the write answers, so it is not reported as done.
-    if request.set_lock.is_some_and(|new| new != [0; LOCK_LENGTH]) && before.locked != Some(false) {
+    if sets_code && before.locked != Some(false) {
         return Err(
             "the lock code change was sent once, and is NOT verified: the key reports a lock \
              before and after, and cannot show which code it holds. Keep both the old and the new \

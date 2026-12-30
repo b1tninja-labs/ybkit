@@ -50,7 +50,9 @@ impl WriteRequest {
     ///
     /// Only if an entry could not be encoded, which the field types rule out.
     pub fn payload(&self) -> Result<Vec<u8>, Error> {
-        let mut entries = Vec::new();
+        // Room for every entry at once (at most 50 bytes and the total), so that growing leaves no
+        // copy of a lock code behind. Wiping the payload is the caller's to do.
+        let mut entries = Vec::with_capacity(64);
         let mut add = |tag: WriteTag, value: &[u8]| tlv::push(&mut entries, tag.code(), &[value]);
         if let Some(lock) = &self.unlock {
             add(WriteTag::Unlock, lock)?;

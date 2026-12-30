@@ -2,6 +2,8 @@
 
 use ybkit::piv::{PIN_FIELD_LENGTH, RESET_NOT_BLOCKED, command, pin_field, puk_field};
 
+use zeroize::{Zeroize, Zeroizing};
+
 use crate::admin::{Host, apdu, ask, ask_new, confirm, exchange, select};
 
 /// What to do.
@@ -30,7 +32,8 @@ impl Action {
     }
 }
 
-type Field = [u8; PIN_FIELD_LENGTH];
+/// The field a `PIN` or `PUK` travels in, wiped when dropped.
+type Field = Zeroizing<[u8; PIN_FIELD_LENGTH]>;
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -47,7 +50,7 @@ impl Kind {
     }
 
     fn field(self, typed: &str) -> Result<Field, String> {
-        match self {
+        let field = match self {
             Self::Pin => pin_field(typed.as_bytes()).ok_or_else(|| {
                 "a PIV PIN is 6 to 8 printable ASCII characters; nothing was sent".to_owned()
             }),
@@ -55,7 +58,8 @@ impl Kind {
                 "a PIV PUK is exactly 8 printable ASCII characters here; nothing was sent"
                     .to_owned()
             }),
-        }
+        };
+        field.map(Zeroizing::new)
     }
 }
 
@@ -106,7 +110,10 @@ pub fn run(action: Action, reader: &str, host: &mut impl Host) -> Result<String,
         }
     };
     let select_piv = apdu(&command::select(), true)?;
-    let request = apdu(&request, false)?;
+    let mut request: ybkit::Command = request;
+    let bytes = apdu(&request, false).map(Zeroizing::new);
+    request.data.zeroize();
+    let request = bytes?;
     host.with_card(reader, &mut |card| {
         select(card, &select_piv, "PIV")?;
         match exchange(card, &request, what)?.1 {
@@ -136,5 +143,18 @@ fn meaning(action: Action, status: u16, counted: &str) -> String {
         (_, 0x6983) => format!("the {counted} is blocked. {counted} tries left: 0"),
         (_, 0x6a80) => "the card refused the data; it may not take these characters".to_owned(),
         _ => "not done".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zeroize::Zeroizing;
+
+    use super::Kind;
+
+    #[test]
+    fn a_pin_field_is_held_in_a_buffer_that_is_wiped() {
+        let field: Zeroizing<[u8; 8]> = Kind::Pin.field("123456").unwrap();
+        assert_eq!(*field, *b"123456\xff\xff");
     }
 }

@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 
 use ybkit::ctaphid::{self, Answer, NONCE_LENGTH, PACKET_LENGTH};
 use ybkit::management::FIDO_READ_COMMAND;
+use zeroize::Zeroizing;
 
 /// The device interface class of `HID` on Windows, as this machine's registry lists it.
 const WINDOWS_HID_CLASS: &str = "{4d1e55b2-f16f-11cf-88cb-001111000030}";
@@ -99,11 +100,14 @@ pub fn open_channel(
 
 /// Write each packet as a `HID` output report: the report number, zero, then the packet.
 pub fn send(device: &mut impl Write, channel: u32, command: u8, data: &[u8]) -> Result<(), String> {
-    for packet in ctaphid::packets(channel, command, data).map_err(|e| e.to_string())? {
-        let mut report = [0; PACKET_LENGTH + 1];
-        report[1..].copy_from_slice(&packet);
+    // A configuration write carries lock codes, so the copies made here are wiped.
+    let packets = ctaphid::packets(channel, command, data).map_err(|e| e.to_string())?;
+    let packets = Zeroizing::new(packets);
+    for packet in packets.iter() {
+        let mut report = Zeroizing::new([0; PACKET_LENGTH + 1]);
+        report[1..].copy_from_slice(packet);
         device
-            .write_all(&report)
+            .write_all(report.as_slice())
             .map_err(|error| format!("cannot write to the device: {error}"))?;
     }
     Ok(())

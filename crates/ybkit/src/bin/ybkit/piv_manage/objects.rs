@@ -2,6 +2,8 @@
 //! `yubico:piv-commands` ("Get Data", "Put data"). A file holds the content of the object, without
 //! its `53` tag and length.
 
+use zeroize::Zeroize;
+
 use super::card::{
     ask_management_key, ask_pin, fetch, open, parts, refused, send, unlock, verify_pin,
 };
@@ -199,7 +201,11 @@ pub fn import(
     };
     confirm(host, word, &loss)?;
     let key = ask_management_key(host)?;
-    let request = parts(&put_data(object.0, &content), false)?;
+    // What is written to an object can be a secret, such as a protected management key.
+    let mut request = put_data(object.0, &content);
+    let framed = parts(&request, false);
+    request.data.zeroize();
+    let request = framed?;
     host.with_card(reader, &mut |card| {
         let version = open(card)?;
         unlock(card, version, &key)?;

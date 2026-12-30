@@ -154,8 +154,8 @@ impl Host for Fake {
         NOW
     }
 
-    fn read_file(&mut self, _path: &str) -> Result<Vec<u8>, String> {
-        Ok(self.file.clone())
+    fn read_file(&mut self, _: &str) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+        Ok(zeroize::Zeroizing::new(self.file.clone()))
     }
 
     fn open_hid(&mut self, path: &str) -> Result<FakeHid, String> {
@@ -710,4 +710,19 @@ fn readers_are_listed_and_none_is_opened() {
         "Fake Reader 0\nFake Reader 1"
     );
     assert!(fake.log.borrow().is_empty());
+}
+
+#[test]
+fn a_command_is_built_in_one_buffer() {
+    let command = ybkit::Command {
+        cla: 0,
+        ins: 0x20,
+        p1: 0,
+        p2: 0x80,
+        data: vec![0x31; 8],
+    };
+    let bytes = super::apdu(&command, true).unwrap();
+    assert_eq!(bytes.len(), 14);
+    // Grown byte by byte it would have left copies of the data behind.
+    assert_eq!(bytes.capacity(), 14);
 }

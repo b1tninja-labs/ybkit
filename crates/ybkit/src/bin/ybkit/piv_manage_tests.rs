@@ -124,8 +124,8 @@ impl Host for Fake {
         Ok(())
     }
 
-    fn read_file(&mut self, _: &str) -> Result<Vec<u8>, String> {
-        Ok(self.file.clone())
+    fn read_file(&mut self, _: &str) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+        Ok(zeroize::Zeroizing::new(self.file.clone()))
     }
 
     fn write_new_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {

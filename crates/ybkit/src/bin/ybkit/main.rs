@@ -24,7 +24,7 @@ mod piv;
 mod piv_manage;
 mod report;
 
-use std::io::{IsTerminal, Read, Write};
+use std::io::{BufRead, IsTerminal, Read, Write};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -82,14 +82,7 @@ impl admin::Host for System {
     }
 
     fn read_line(&mut self) -> Result<String, String> {
-        let mut line = String::new();
-        let count = std::io::stdin()
-            .read_line(&mut line)
-            .map_err(|error| format!("cannot read standard input: {error}"))?;
-        if count == 0 {
-            return Err("standard input ended; nothing was sent".to_owned());
-        }
-        Ok(line.trim_end_matches(['\r', '\n']).to_owned())
+        line_from(&mut std::io::stdin().lock())
     }
 
     fn readers(&mut self) -> Result<Vec<String>, String> {
@@ -119,6 +112,23 @@ impl admin::Host for System {
         getrandom::fill(buffer)
             .map_err(|error| format!("the operating system gave no random bytes: {error}"))
     }
+}
+
+/// Room for any line that is asked for, so that reading one does not move it.
+const LINE_ROOM: usize = 4096;
+
+/// One line without its ending, in the buffer it was read into, so that the caller who wipes it
+/// wipes the only copy made here. The standard library's own input buffer keeps the bytes it read.
+fn line_from(input: &mut impl BufRead) -> Result<String, String> {
+    let mut line = String::with_capacity(LINE_ROOM);
+    let count = input
+        .read_line(&mut line)
+        .map_err(|error| format!("cannot read standard input: {error}"))?;
+    if count == 0 {
+        return Err("standard input ended; nothing was sent".to_owned());
+    }
+    line.truncate(line.trim_end_matches(['\r', '\n']).len());
+    Ok(line)
 }
 
 /// Carry out one command line. `open` is called only by `info`, with the path of the device named.
@@ -286,6 +296,27 @@ mod tests {
         let mut report = vec![0; 65];
         report[1..=start.len()].copy_from_slice(start);
         report
+    }
+
+    #[test]
+    fn a_line_is_read_into_one_buffer_and_not_copied_out_of_it() {
+        let line = super::line_from(&mut &b"123456\r\nrest"[..]).unwrap();
+        assert_eq!(line, "123456");
+        // A copy of the line would be only as long as the line.
+        assert!(line.capacity() >= super::LINE_ROOM);
+    }
+
+    #[test]
+    fn a_file_is_read_into_one_wiped_buffer() {
+        use crate::admin::Host;
+        use zeroize::Zeroizing;
+        let path = std::env::temp_dir().join(format!("ybkit-read-{}", std::process::id()));
+        std::fs::write(&path, [7; 3000]).unwrap();
+        let read = super::System.read_file(path.to_str().unwrap());
+        std::fs::remove_file(&path).unwrap();
+        let bytes: Zeroizing<Vec<u8>> = read.unwrap();
+        assert_eq!(bytes.len(), 3000);
+        assert_eq!(bytes.capacity(), crate::openpgp::manage::FILE_LIMIT + 2);
     }
 
     #[test]

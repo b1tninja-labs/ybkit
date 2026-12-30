@@ -85,7 +85,16 @@ pub fn import_key(
     pin_policy: Option<PinPolicy>,
     touch_policy: Option<TouchPolicy>,
 ) -> Result<Command, Error> {
-    let mut data = Vec::new();
+    // Room for all of it at once, so that growing leaves no copy of the key behind: each value
+    // with its tag and up to three bytes of length, and the two policies. Wiping the command's data
+    // is the caller's to do.
+    let room = match *key {
+        PrivateKey::Rsa { p, q, dp, dq, qinv } => {
+            [p, q, dp, dq, qinv].iter().map(|v| v.len() + 4).sum()
+        }
+        PrivateKey::Ec { s } => s.len() + 4,
+    };
+    let mut data = Vec::with_capacity(room + 2 * 3);
     match *key {
         PrivateKey::Rsa { p, q, dp, dq, qinv } => {
             for (tag, value) in [

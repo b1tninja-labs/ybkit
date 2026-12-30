@@ -217,7 +217,7 @@ pub fn import(
     reader: &str,
     host: &mut impl Host,
 ) -> Result<String, String> {
-    let bytes = Zeroizing::new(host.read_file(file)?);
+    let bytes = host.read_file(file)?;
     let parsed = read_private_key(&bytes)?;
     let (word, loss) = if slot == SLOT_ATTESTATION {
         (

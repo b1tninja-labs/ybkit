@@ -168,3 +168,16 @@ fn an_iap_entry_of_another_width_is_kept_raw() {
     assert_eq!(info.iap_detection, None);
     assert_eq!(info.unknown, [(0x0f, vec![1, 2]), (0x0f, vec![])]);
 }
+
+#[test]
+fn a_payload_with_both_lock_codes_is_allocated_once() {
+    let request = WriteRequest {
+        enabled_usb: Some([2, 0x3f]),
+        auto_eject_timeout: Some(1),
+        challenge_response_timeout: Some(1),
+        device_flags: Some(0),
+        set_lock: Some([2; 16]),
+        unlock: Some([1; 16]),
+    };
+    assert_eq!(request.payload().unwrap().capacity(), 64);
+}

@@ -397,3 +397,9 @@ fn a_key_that_does_not_take_the_change_is_reported_and_not_retried() {
     assert!(error.contains("unknown"), "{error}");
     assert_eq!(after_init(&key).len(), 2);
 }
+
+#[test]
+fn a_lock_code_is_held_in_a_buffer_that_is_wiped() {
+    let code: zeroize::Zeroizing<[u8; 16]> = super::lock_code(OLD).unwrap();
+    assert_eq!(code.len(), 16);
+}

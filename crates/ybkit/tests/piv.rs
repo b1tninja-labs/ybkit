@@ -550,3 +550,21 @@ fn a_pin_or_puk_of_the_wrong_length_or_characters_has_no_field() {
         assert_eq!(puk_field(puk), None, "{puk:?}");
     }
 }
+
+/// A buffer that grows as it is filled leaves copies of the key behind, out of a caller's reach.
+#[test]
+fn the_data_of_a_key_import_is_allocated_once() {
+    let half = [0x5a; 64];
+    let key = PrivateKey::Rsa {
+        p: &half,
+        q: &half,
+        dp: &half,
+        dq: &half,
+        qinv: &half,
+    };
+    let data = command::import_key(0x9a, 0x06, &key, None, None)
+        .unwrap()
+        .data;
+    // Five values of 64 bytes, each with up to four bytes before it, and the two policies.
+    assert_eq!(data.capacity(), 5 * (64 + 4) + 2 * 3);
+}

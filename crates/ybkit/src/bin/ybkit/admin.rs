@@ -131,10 +131,11 @@ pub trait Host {
             .map_err(failed)
     }
     /// The bytes of a file the command line names, never more than one past
-    /// [`openpgp::manage::FILE_LIMIT`].
-    fn read_file(&mut self, path: &str) -> Result<Vec<u8>, String> {
+    /// [`openpgp::manage::FILE_LIMIT`]. A file can be a private key, so the bytes are read into
+    /// one buffer that is wiped when dropped.
+    fn read_file(&mut self, path: &str) -> Result<Zeroizing<Vec<u8>>, String> {
         let failed = |error| format!("cannot read the file named: {error}; nothing was sent");
-        let mut bytes = Vec::new();
+        let mut bytes = Zeroizing::new(Vec::with_capacity(openpgp::manage::FILE_LIMIT + 2));
         std::fs::File::open(path)
             .map_err(failed)?
             .take(openpgp::manage::FILE_LIMIT as u64 + 1)
@@ -303,8 +304,8 @@ pub fn confirm(host: &mut impl Host, word: &str, loss: &str) -> Result<(), Strin
     }
 }
 
-/// Ask for one secret. It is never echoed back, logged or put in a message, and is wiped when
-/// dropped.
+/// Ask for one secret. It is never echoed back, logged or put in a message, and the line returned
+/// is wiped when dropped. The terminal and the standard library's input buffer are beyond reach.
 pub fn ask(host: &mut impl Host, what: &str) -> Result<Zeroizing<String>, String> {
     if host.input_visible() {
         host.say("warning: what you type next is VISIBLE on the screen");
@@ -348,7 +349,9 @@ pub fn exchange(
 
 /// The bytes of a short command. `le` asks for an answer with a zero `Le`.
 pub fn apdu(command: &ybkit::Command, le: bool) -> Result<Vec<u8>, String> {
-    let mut bytes = vec![command.cla, command.ins, command.p1, command.p2];
+    // Allocated once: the data can be a secret, and growing would leave copies of it.
+    let mut bytes = Vec::with_capacity(command.data.len() + 6);
+    bytes.extend([command.cla, command.ins, command.p1, command.p2]);
     if !command.data.is_empty() {
         let length = u8::try_from(command.data.len()).map_err(|_| "a command too long")?;
         bytes.push(length);
