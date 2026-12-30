@@ -428,3 +428,48 @@ fn refusals_before_the_card_is_opened() {
         assert!(!error.contains("MZXW"), "{words}: {error}");
     }
 }
+
+/// Quotes and a backslash, then the two names that once were listed alike: a backslash and `n`,
+/// and a line feed.
+const ODD: [&str; 3] = ["a\"b'c", "a\\nb", "a\nb"];
+
+#[test]
+fn a_printable_name_is_shown_and_deleted_exactly_as_it_is() {
+    for name in &ODD[..2] {
+        let mut card = fake(&["DELETE-OATH"], &[selected(FIVE), OK.to_vec()]);
+        let text = run(&["delete", name, "--reader", "r"], &mut card).unwrap();
+        assert_eq!(text, format!("deleted {name}"));
+        let asked = format!("account {name} and its secret");
+        assert!(
+            card.said.iter().any(|line| line.contains(&asked)),
+            "{:?}",
+            card.said
+        );
+        assert_eq!(
+            card.sent[1],
+            command(0x02, &[&entry(0x71, name.as_bytes())])
+        );
+    }
+}
+
+#[test]
+fn a_name_that_cannot_be_typed_is_marked_and_nothing_acts_on_it() {
+    let listed = crate::names::shown(ODD[2].as_bytes());
+    assert_eq!(listed, "(escaped) a\\nb");
+    assert_ne!(listed, crate::names::shown(ODD[1].as_bytes()));
+    for words in [
+        &["delete", ODD[2]][..],
+        &["delete", &listed],
+        &["rename", ODD[2], "new"],
+        &["rename", &listed, "new"],
+        &["rename", "old", ODD[2]],
+        &["add", ODD[2], "--generate"],
+        &["add", &listed, "--generate"],
+    ] {
+        let words = [words, &["--reader", "r"]].concat();
+        let mut card = fake(&["DELETE-OATH"], &[]);
+        let error = run(&words, &mut card).unwrap_err();
+        assert!(error.contains("nothing was sent"), "{words:?}: {error}");
+        assert_eq!((card.opened.len(), card.said.len()), (0, 0), "{words:?}");
+    }
+}

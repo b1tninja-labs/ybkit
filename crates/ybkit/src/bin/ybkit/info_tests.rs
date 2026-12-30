@@ -180,7 +180,7 @@ fn oath_accounts_list_sends_list_and_send_remaining() {
     );
     assert_eq!(
         text,
-        "alpha\\u{1b}  (TOTP, HmacSha1)\nbeta  (HOTP, HmacSha1)"
+        "(escaped) alpha\\u{1b}  (TOTP, HmacSha1)\nbeta  (HOTP, HmacSha1)"
     );
 }
 

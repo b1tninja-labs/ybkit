@@ -15,6 +15,7 @@ use ybkit::piv::{self, command, response as piv_response};
 use ybkit::{oath, otp};
 
 use crate::admin::{Host, apdu, exchange, select};
+use crate::names::shown;
 use crate::oath::{select as select_oath, unlocked};
 use crate::pcsc::Transmit;
 use crate::report;
@@ -293,11 +294,6 @@ pub fn oath(reader: &str, host: &mut impl Host) -> Result<String, String> {
     })
 }
 
-/// A name as text on one line: whoever added the credential chose it.
-fn shown(name: &[u8]) -> String {
-    String::from_utf8_lossy(name).escape_debug().to_string()
-}
-
 fn list(card: &mut dyn Transmit) -> Result<Vec<Listed>, String> {
     let request = apdu(&oath::command::list(), false)?;
     let more = apdu(&oath::command::send_remaining(), false)?;
@@ -407,7 +403,7 @@ pub fn oath_code(reader: &str, wanted: Wanted<'_>, host: &mut impl Host) -> Resu
         host.say(&format!(
             "If {} is the whole name of an HOTP account, its counter moves on. If that account needs \
              a touch, touch the key when it blinks.",
-            query.escape_debug()
+            shown(query.as_bytes())
         ));
     }
     let mut counted = false;

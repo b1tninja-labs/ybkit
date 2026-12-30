@@ -11,6 +11,7 @@ use ybkit::oath::{Algorithm, response};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::admin::{Host, apdu, ask, confirm, exchange};
+use crate::names::{self, shown};
 use crate::oath::unlocked_selected;
 use crate::pcsc::Transmit;
 
@@ -112,11 +113,6 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
         ("rename", &[name, new]) if !add_only(&line) => rename(name, new, reader, host),
         _ => Err(usage()),
     }
-}
-
-/// A name as text on one line.
-fn shown(name: &[u8]) -> String {
-    String::from_utf8_lossy(name).escape_debug().to_string()
 }
 
 /// The digits before the first `/` of a name, which readers take as its period.
@@ -295,7 +291,10 @@ fn add(
             .ok_or_else(usage)?,
         Some(_) => return Err("a HOTP account has no period; nothing was sent".to_owned()),
     };
+    names::typed(account)?;
+    line.issuer.map_or(Ok(()), names::typed)?;
     let name = full_name(line.issuer, account, totp.then_some(period))?;
+    names::typed(&name)?;
     if line.force {
         confirm(
             host,
@@ -364,6 +363,7 @@ fn add(
 }
 
 fn delete(name: &str, reader: &str, host: &mut impl Host) -> Result<String, String> {
+    names::typed(name)?;
     fits(name)?;
     let request = command::delete(name.as_bytes()).map_err(|error| error.to_string())?;
     let request = apdu(&request, false)?;
@@ -383,6 +383,8 @@ fn delete(name: &str, reader: &str, host: &mut impl Host) -> Result<String, Stri
 }
 
 fn rename(name: &str, new: &str, reader: &str, host: &mut impl Host) -> Result<String, String> {
+    names::typed(name)?;
+    names::typed(new)?;
     fits(name)?;
     fits(new)?;
     if period_of(name) != period_of(new) {

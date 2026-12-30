@@ -14,6 +14,7 @@ mod date;
 mod device;
 mod fido;
 mod info;
+mod names;
 mod oath;
 mod oath_accounts;
 mod openpgp;
