@@ -3,7 +3,7 @@
 
 use ybkit::Command;
 use ybkit::piv::auth::ManagementKeyAlgorithm;
-use ybkit::piv::{ManagementKeyTouch, command};
+use ybkit::piv::{self, Instruction, ManagementKeyTouch, command};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::card::{
@@ -18,18 +18,34 @@ const AES_SINCE: [u8; 3] = [5, 4, 2];
 /// The touch requirement "is available on only 4 and 5" (the same section).
 const TOUCH_SINCE: [u8; 3] = [4, 0, 0];
 
-/// `SET MANAGEMENT KEY`, the library's: `Triple-DES` only, as the page shows it.
+/// `SET MANAGEMENT KEY`. For `Triple-DES` it is the library's, as the page shows it. **For `AES`
+/// the data is inferred:** the page gives `03 9B 18 <key>` as algorithm, slot and length, and
+/// `piv-commands` that `AES` keys of 16, 24 and 32 bytes are taken; the algorithm bytes are those of
+/// `piv-auth-mgmt`. No page shows this command for `AES`.
 fn set_key(algorithm: ManagementKeyAlgorithm, key: &[u8], touch: bool) -> Result<Command, String> {
     let touch = if touch {
         ManagementKeyTouch::Always
     } else {
         ManagementKeyTouch::Never
     };
-    if algorithm != ManagementKeyAlgorithm::TripleDes {
-        return Err("setting an AES management key is not built; nothing was changed".to_owned());
+    if algorithm == ManagementKeyAlgorithm::TripleDes {
+        let key = <&[u8; 24]>::try_from(key).map_err(|_| "a Triple-DES key is 24 bytes")?;
+        return Ok(command::set_management_key(key, touch));
     }
-    let key = <&[u8; 24]>::try_from(key).map_err(|_| "a Triple-DES key is 24 bytes")?;
-    Ok(command::set_management_key(key, touch))
+    let length = u8::try_from(key.len()).map_err(|_| "a management key too long")?;
+    let mut data = vec![algorithm.code(), piv::SLOT_MANAGEMENT_KEY, length];
+    data.extend_from_slice(key);
+    Ok(Command {
+        cla: 0x00,
+        ins: Instruction::SetManagementKey.code(),
+        p1: piv::SET_MANAGEMENT_KEY_P1,
+        p2: if touch == ManagementKeyTouch::Always {
+            piv::SET_MANAGEMENT_KEY_P2_TOUCH
+        } else {
+            piv::SET_MANAGEMENT_KEY_P2_NO_TOUCH
+        },
+        data,
+    })
 }
 
 /// Ask for the new key twice.

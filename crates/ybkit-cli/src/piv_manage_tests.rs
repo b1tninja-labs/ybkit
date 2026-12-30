@@ -244,6 +244,32 @@ fn changing_a_triple_des_key_authenticates_sets_and_authenticates_again() {
 }
 
 #[test]
+fn a_generated_aes_key_is_shown_and_touch_sets_fe() {
+    let script = Script::open([5, 7, 4])
+        .management(0x0a)
+        .authenticate(0x0a, PLAIN, AES192_OUT)
+        .step(
+            cat(&[&h("00 ff ff fe 23 0c 9b 20"), &h(AES256_KEY)]),
+            OK.to_vec(),
+        )
+        .management(0x0c)
+        .authenticate(0x0c, PLAIN, AES256_OUT);
+    let mut fake = Fake {
+        random: [h(AES256_KEY)].into(),
+        ..Fake::default()
+    };
+    let text = exact(
+        "piv access change-management-key --algorithm aes256 --generate --touch",
+        &["CHANGE-MANAGEMENT-KEY", AES192_KEY],
+        &script,
+        &mut fake,
+    )
+    .unwrap();
+    assert!(fake.said.iter().any(|line| line.contains(AES256_KEY)));
+    assert!(!text.contains(AES256_KEY));
+}
+
+#[test]
 fn an_aes_key_is_refused_before_5_4_2_and_the_key_is_not_used() {
     // Before 5.3 there is no metadata and the current key is Triple-DES.
     let script = Script::open([5, 2, 7]);
