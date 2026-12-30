@@ -7,9 +7,9 @@ pub mod retries;
 use std::fmt::Write as _;
 
 use gpgkit::{
-    AlgorithmAttributes, ApplicationRelatedData, ChangeablePassword, Command, DataObject, Encoding,
-    Kdf, KdfAlgorithm, KdfHash, KeyRef, KeyStatus, Password, PasswordFormat, PasswordStatus,
-    Response, Status, TouchPolicy, TransferLimits,
+    AlgorithmAttributes, ApplicationRelatedData, CardholderData, ChangeablePassword, Command,
+    DataObject, EcUse, Encoding, Kdf, KdfAlgorithm, KdfHash, KeyRef, KeyStatus, Password,
+    PasswordFormat, PasswordStatus, Response, Sex, Status, TouchPolicy, TransferLimits,
 };
 use ybkit::openpgp::TouchPolicy as YubicoTouch;
 use zeroize::{Zeroize, Zeroizing};
@@ -185,7 +185,8 @@ fn change(
     })
 }
 
-/// `SELECT` and one `GET DATA` of the application related data (`6E`, `§4.4.1`). No `PIN`.
+/// `SELECT`, then `GET DATA` of the application related data (`6E`, `§4.4.1`), the cardholder
+/// data, the `URL`, the login data and the signature counter. No `PIN`.
 pub fn info(reader: &str, host: &mut impl Host) -> Result<String, String> {
     host.with_card(reader, &mut |card| {
         select_application(card)?;
@@ -198,8 +199,93 @@ pub fn info(reader: &str, host: &mut impl Host) -> Result<String, String> {
         }
         let data = ApplicationRelatedData::parse(&data)
             .map_err(|error| format!("reading the application data: {error}"))?;
-        Ok(describe(&data))
+        let mut text = describe(&data);
+        cardholder(card, &mut text)?;
+        let _ = write!(
+            text,
+            "\nsignatures made: {}",
+            manage::keys::signature_count(card)?
+        );
+        Ok(text)
     })
+}
+
+/// One data object for `info`: its bytes, or what to show instead.
+fn optional(
+    card: &mut dyn Transmit,
+    object: DataObject,
+) -> Result<Result<Vec<u8>, String>, String> {
+    let (data, answer) = read(card, object)?;
+    Ok(match answer {
+        Status::Success => Ok(data),
+        Status::ReferencedDataNotFound => Ok(Vec::new()),
+        answer => Err(format!(
+            "not read (the card answered {:04X})",
+            answer.word()
+        )),
+    })
+}
+
+/// The cardholder data (`65`, `§4.4.3.3` to `§4.4.3.5`), the `URL` (`5F50`) and login data (`5E`).
+fn cardholder(card: &mut dyn Transmit, text: &mut String) -> Result<(), String> {
+    match optional(card, DataObject::CardholderRelatedData)? {
+        Err(why) => {
+            let _ = write!(text, "\ncardholder: {why}");
+        }
+        Ok(data) if data.is_empty() => text.push_str("\ncardholder: not set"),
+        Ok(data) => match CardholderData::parse(&data) {
+            Err(error) => {
+                let _ = write!(text, "\ncardholder: not understood ({error})");
+            }
+            Ok(holder) => {
+                // `§4.4.3.3`: `<<` parts the surname from the forenames and `<` the items.
+                let name = holder.name.map_or_else(String::new, |name| {
+                    latin1(name).replace("<<", ", ").replace('<', " ")
+                });
+                let _ = write!(text, "\nname: {}", or_unset(&name));
+                let languages = holder.languages.map_or_else(String::new, latin1);
+                let _ = write!(text, "\nlanguage preferences: {}", or_unset(&languages));
+                let _ = write!(
+                    text,
+                    "\nsex: {}",
+                    match holder.sex {
+                        Some(Sex::NotKnown) => "not known",
+                        Some(Sex::Male) => "male",
+                        Some(Sex::Female) => "female",
+                        Some(Sex::NotApplicable) => "not applicable",
+                        Some(Sex::Other(_)) => "unknown value",
+                        None => "not reported",
+                    }
+                );
+            }
+        },
+    }
+    for (label, object) in [
+        ("URL", DataObject::Url),
+        ("login data", DataObject::LoginData),
+    ] {
+        let value = match optional(card, object)? {
+            Ok(data) => or_unset(&crate::names::shown(&data)),
+            Err(why) => why,
+        };
+        let _ = write!(text, "\n{label}: {value}");
+    }
+    Ok(())
+}
+
+/// `ISO 8859-1` (`§4.4.3.3`) as text on one line: the card's holder chose it, so it is escaped as
+/// an `OATH` name is.
+fn latin1(bytes: &[u8]) -> String {
+    let text: String = bytes.iter().map(|&byte| char::from(byte)).collect();
+    crate::names::shown(text.as_bytes())
+}
+
+fn or_unset(value: &str) -> String {
+    if value.is_empty() {
+        "not set".to_owned()
+    } else {
+        value.to_owned()
+    }
 }
 
 fn describe(data: &ApplicationRelatedData<'_>) -> String {
@@ -273,13 +359,25 @@ fn describe(data: &ApplicationRelatedData<'_>) -> String {
     text.trim_end().to_owned()
 }
 
-fn algorithm(attributes: &AlgorithmAttributes<'_>) -> String {
+pub fn algorithm(attributes: &AlgorithmAttributes<'_>) -> String {
     match *attributes {
         AlgorithmAttributes::Rsa { modulus_bits, .. } => format!("RSA {modulus_bits}"),
-        AlgorithmAttributes::Ec { usage, oid, .. } => attributes.curve().map_or_else(
-            || format!("{usage:?}, curve OID {}", hex(oid)),
-            |curve| format!("{usage:?}, {curve:?}"),
-        ),
+        AlgorithmAttributes::Ec { usage, oid, .. } => {
+            let usage = match usage {
+                EcUse::Ecdh => "ECDH",
+                EcUse::Ecdsa => "ECDSA",
+            };
+            manage::keys::curve_name(oid).map_or_else(
+                || format!("{usage}, curve OID {}", hex(oid)),
+                |curve| format!("{usage} {curve}"),
+            )
+        }
+        AlgorithmAttributes::Other { id: 22, rest }
+            if manage::keys::curve_name(rest.strip_suffix(&[0xff]).unwrap_or(rest))
+                == Some("ed25519") =>
+        {
+            "EdDSA ed25519".to_owned()
+        }
         AlgorithmAttributes::Other { id, rest } => format!("algorithm {id:#04x} {}", hex(rest)),
         _ => "unknown".to_owned(),
     }
@@ -287,7 +385,7 @@ fn algorithm(attributes: &AlgorithmAttributes<'_>) -> String {
 
 /// The card specification reserves `03` and `04` for one vendor; `yubico:pgp-attestation` names
 /// them.
-fn touch(policy: TouchPolicy) -> &'static str {
+pub fn touch(policy: TouchPolicy) -> &'static str {
     match policy {
         TouchPolicy::Disabled => "off",
         TouchPolicy::Enabled => "on",

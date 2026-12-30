@@ -779,3 +779,33 @@ Choices and inferences:
 - **Which characters of a name are unprintable** is a list in `names.rs`: controls, spaces other than `20`, and
   format, bidirectional and filler characters.
 
+## OpenPGP key generation, key details and public key export
+
+Read 2026-12-29 for `crates/ybkit/src/bin/ybkit/openpgp/manage/keys.rs` and `openpgp info`. No `ykman` or other
+implementation source. `gpgkit` at `c753f64` is the project's own library: its parsers, `PUT DATA` commands, `PSO`
+framing, fingerprints and signature packets are used, and its `tests/data/card_exports.txt` is copied to
+`openpgp_card_exports.txt`.
+
+| Source | Sections | Used for |
+|---|---|---|
+| `gnupg:openpgp-card` (`2d2652a2bd69`) | §7.2.14 | `GENERATE` and reading a public key (`47`, `P1` `80`/`81`, `B6`, `B8`, `A4`); the card sets no fingerprint; the signature counter resets |
+| the same | §4.4.1, §4.4.3.3 to §4.4.3.5 | `65`, `5E`, `5F50`, `7A`; the name's `ISO 8859-1` and `<` fillers, languages, sex |
+| the same | §4.4.3.7, §4.4.3.9 to §4.4.3.11 | the bit that lets `C1` to `C3` be written; a key that no longer matches its attributes may be deleted; an `FA` entry is copied unchanged |
+| the same | §5, §7.2.2, §7.2.10 | `PW3` for generation; `PW1` `81` before `PSO: CDS`, good for one signature unless `C4` says otherwise |
+| `yubico:openpgp-enhancements` (`d700f8246781`) | Elliptic Curves | the curves offered; `ed25519` is algorithm `22`, `cv25519` decrypts only |
+| `RFC 9580` | §5.5.4, §9.1, §9.2 | the version 4 fingerprint, `EdDSALegacy` `22`, the curve identifiers |
+| `RFC 9580` | §11.5.1 | the recommended `ECDH` hash and cipher of each curve |
+| `RFC 8017` | §5.2.2, §9.2 | checking the card's RSA signature |
+
+Choices and inferences:
+
+- **A card does not keep the `ECDH` parameters.** A new key gets the recommended ones. For an existing key the export
+  tries those first, then SHA2-256, 384 and 512 with AES-128, 192 and 256, and takes the one whose fingerprint is the
+  card's. No match stops the export.
+- **The export is refused** unless every key it includes has a fingerprint and time on the card that fit its public
+  key. The primary key states certify and sign; `dec` states both encryption flags; `aut` states authentication.
+- **A signature's time** is the host's clock, or the key's generation time if that is later.
+- **`secp256k1` is not offered:** `gpgkit` has no curve for it and no identifier for it was read.
+- **Yubico's firmware version is not shown** for this applet: no page read gives the command.
+- **Nothing here was run against a key,** and no export from a real card has been given to `gpg`. The RSA, `P-256`,
+  `P-384` and `Ed25519` export bytes are those `gpgkit` records that `GnuPG` 2.4.9 accepted from stand-in keys.

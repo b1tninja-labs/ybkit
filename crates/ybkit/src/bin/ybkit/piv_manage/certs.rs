@@ -296,7 +296,7 @@ fn number(magnitude: &[u8]) -> Option<U4096> {
 }
 
 /// `RSAVP1` (`RFC 8017` §5.2.2): whether `signature` to the public exponent is `block`.
-fn rsa_verifies(key: &[u8], signature: &[u8], block: &[u8]) -> Option<bool> {
+pub fn rsa_verifies(key: &[u8], signature: &[u8], block: &[u8]) -> Option<bool> {
     let mut values = x509::only(key, x509::SEQUENCE)?;
     let modulus = number(x509::take(&mut values, x509::INTEGER)?)?;
     let exponent = number(x509::take(&mut values, x509::INTEGER)?)?;

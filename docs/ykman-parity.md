@@ -91,7 +91,7 @@ A password-protected application is unlocked with its password, asked for on sta
 
 | `ykman` | `ybkit` | Status | Note |
 |---|---|---|---|
-| `openpgp info` | `openpgp info --reader` | done | Yubico's firmware version (needs a specification) is not shown |
+| `openpgp info` | `openpgp info --reader` | done | with the cardholder data, URL, login data and signature counter; Yubico's firmware version (needs a specification) is not shown |
 | `openpgp reset` | `openpgp reset --reader` | done | |
 | `openpgp access change-pin`, `change-admin-pin` | the same words | done | derived (KDF) PINs are computed; no PIN block format |
 | `openpgp access unblock-pin` with the admin PIN | `openpgp unblock-pin` | done | |
@@ -99,7 +99,9 @@ A password-protected application is unlocked with its password, asked for on sta
 | `openpgp access change-reset-code` | `openpgp change-reset-code` | done | asks for `SET-RESET-CODE`; derived (KDF) codes are computed; clearing the code is not built |
 | `openpgp access set-retries` | `openpgp set-retries` | done | 1 to 99; all PINs return to defaults; documented for the NEO applet, inferred for later keys; refused on `KDF` cards |
 | `openpgp access set-signature-policy` | `openpgp set-signature-policy once\|always` | done | refused if the card does not say `C4` can be written |
-| `openpgp keys info` | `openpgp info`, `openpgp keys info att` | done | the attestation key's `DA` to `DD` as bytes, and `D9` |
+| `openpgp keys info` | `openpgp info`, `openpgp keys info` | done | `sig`, `dec`, `aut` with the public key; the attestation key's `DA` to `DD` as bytes, and `D9` |
+| | `openpgp keys generate` | done | beside the pages read, which list no such command; RSA 2048 to 4096, NIST, brainpool, `ed25519`, `cv25519`, as the card's `FA` offers; no `secp256k1` |
+| | `openpgp keys export-public` | done | beside the pages read; an armored public key signed on the card; no signing subkey |
 | `openpgp keys set-touch` | `openpgp keys set-touch` | done | `sig`, `dec`, `aut`, `att`; a fixed policy asks for `PERMANENT-TOUCH` |
 | `openpgp keys import att` | | not built | the attestation key template is known; the import and reading a private key file are not built |
 | `openpgp keys attest` | `openpgp keys attest` | done | overwrites that key's cardholder certificate, then prints it; `--verify` sends a PIN first, since `yubico:pgp-attestation` names none; `att` is not a choice |

@@ -38,9 +38,10 @@ doc = false # the library of the same name owns target/doc/ybkit
 
 [dependencies]
 # All optional, all for the command line only.
-# The OpenPGP card commands, and the system PC/SC service that carries them. Both have no
-# third-party code.
-gpgkit = { git = "https://github.com/b1tninja-labs/gpgkit", rev = "ed9275189ebdaea22837b9c59deda687912ff203", optional = true }
+# The OpenPGP card commands and public keys, and the system PC/SC service that carries the
+# commands. `gpgkit` depends on the first-party `cryptokit` from crates.io, for fingerprints and
+# signature digests; `pcsckit` has no third-party code.
+gpgkit = { git = "https://github.com/b1tninja-labs/gpgkit", rev = "c753f64f5dab791ede4e8a8008debb7436df0e97", optional = true }
 pcsckit = { git = "https://github.com/b1tninja-labs/pcsckit", rev = "b5244ecefd1f871f5fb9beb146538342d4a8501c", optional = true }
 
 # Cryptography (OATH password, FIDO PIN/UV protocols, OpenPGP KDF, PIV management key and

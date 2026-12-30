@@ -5,6 +5,7 @@
 //! A card with a key derivation function (`§4.3.2`) is sent the derived value of each `PIN` and
 //! code, as the parent module makes it; the resetting code has its own salt.
 
+pub mod keys;
 pub mod pem;
 
 pub use pem::FILE_LIMIT;
@@ -85,6 +86,10 @@ pub enum Manage<'a> {
     },
     SetTouch(Slot, TouchPolicy),
     AttestationKeyInfo,
+    Generate(KeyRef, keys::Algorithm),
+    KeyInfo(KeyRef),
+    /// The user ID of the public key block.
+    ExportPublic(&'a str),
     /// The key, and the password to verify first if the person asks for one.
     Attest(KeyRef, Option<Password>),
     Export(Slot),
@@ -117,6 +122,13 @@ impl<'a> Manage<'a> {
                 },
             ),
             ["keys", "info", "att"] => Self::AttestationKeyInfo,
+            ["keys", "info", slot] => Self::KeyInfo(key(slot)?),
+            ["keys", "generate", slot, "--algorithm", algorithm] => {
+                Self::Generate(key(slot)?, keys::Algorithm::parse(algorithm)?)
+            }
+            ["keys", "export-public", "--user-id", user_id] => {
+                Self::ExportPublic(crate::admin::value(Some(&user_id))?)
+            }
             ["keys", "attest", slot] => Self::Attest(key(slot)?, None),
             ["keys", "attest", slot, "--verify", who] => Self::Attest(
                 key(slot)?,
@@ -144,6 +156,9 @@ impl<'a> Manage<'a> {
             Self::SignaturePolicy { once } => signature_policy(once, reader, host),
             Self::SetTouch(slot, policy) => set_touch(slot, policy, reader, host),
             Self::AttestationKeyInfo => attestation_key_info(reader, host),
+            Self::Generate(key, algorithm) => keys::generate(key, algorithm, reader, host),
+            Self::KeyInfo(key) => keys::info(key, reader, host),
+            Self::ExportPublic(user_id) => keys::export_public(user_id, reader, host),
             Self::Attest(key, verify) => attest(key, verify, reader, host),
             Self::Export(slot) => export(slot, reader, host),
             Self::Import(slot, file) => import(slot, file, reader, host),

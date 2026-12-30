@@ -7,7 +7,7 @@
 //! A change is preceded by the management key's authentication, and nothing is tried twice.
 
 mod card;
-mod certs;
+pub mod certs;
 mod import;
 mod keys;
 mod mgmt;

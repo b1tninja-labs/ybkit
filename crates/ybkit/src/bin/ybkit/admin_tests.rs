@@ -237,6 +237,9 @@ mod otp_slot;
 #[path = "openpgp_retries_tests.rs"]
 mod openpgp_retries;
 
+#[path = "openpgp_keys_tests.rs"]
+mod openpgp_keys;
+
 fn go(words: &str, fake: &mut Fake) -> Result<String, String> {
     let words: Vec<&str> = words.split(' ').collect();
     run(&words, fake)

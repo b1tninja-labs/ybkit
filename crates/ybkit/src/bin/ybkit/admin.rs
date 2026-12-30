@@ -6,7 +6,9 @@
 //! For those the order is always: read the command line, ask for the confirmation word, ask for the `PIN`s
 //! and check them, and only then open the reader or device named. A failed step is reported and
 //! never tried again. A `FIDO` command opens the device first, to refuse what the key cannot do,
-//! and one that deletes shows what it found before it asks for its word.
+//! and one that deletes shows what it found before it asks for its word. So does
+//! `openpgp keys generate`, which reads the card, says whether a key is in the slot, asks, and then
+//! opens the reader again, stopping if the card or the slot changed.
 
 use std::io::{Read, Write};
 
@@ -39,7 +41,13 @@ pub const USAGE: &str = "  ybkit readers
   ybkit openpgp unblock-pin --reset-code --reader <name>
   ybkit openpgp set-signature-policy once|always             --reader <name>
   ybkit openpgp keys set-touch sig|dec|aut|att off|on|fixed|cached|cached-fixed --reader <name>
-  ybkit openpgp keys info att           --reader <name>
+  ybkit openpgp keys info sig|dec|aut|att                    --reader <name>
+  ybkit openpgp keys generate sig|dec|aut --algorithm <name> --reader <name>   (overwrites the slot)
+           (rsa2048|rsa3072|rsa4096|nistp256|nistp384|nistp521|brainpoolP256r1|brainpoolP384r1|
+            brainpoolP512r1|ed25519 for sig and aut|cv25519 for dec; what the card offers)
+  ybkit openpgp keys export-public --user-id <text>          --reader <name>   (armored, on stdout)
+           (sig is the primary key; dec and aut are subkeys, aut for authentication only: there is
+            no signing subkey)
   ybkit openpgp keys attest sig|dec|aut [--verify user-signing|user|admin] --reader <name>
                                            (writes over that key's certificate)
   ybkit openpgp certificates export sig|dec|aut|att          --reader <name>   (PEM on stdout)

@@ -69,10 +69,42 @@ fn openpgp_info_reads_the_application_data_without_a_pin() {
     // The first part, then the rest: `61xx` is followed with `GET RESPONSE`.
     let (first, rest) = data.split_at(40);
     let first = answer(&[first], 0x6100 | u16::try_from(rest.len()).unwrap());
-    let mut fake = Fake::new(&[], &[OK, &first, &answer(&[rest], 0x9000)]);
+    // The name is `ISO 8859-1`; `E9` is its e with an acute accent.
+    let holder = [
+        tlv(0x5b, b"Doe<<Ren\xe9<Q"),
+        [&[0x5f, 0x2d, 4][..], b"frde"].concat(),
+        vec![0x5f, 0x35, 1, 0x32],
+    ]
+    .concat();
+    let holder = answer(&[&tlv(0x65, &holder)], 0x9000);
+    let url = answer(&[b"https://example.invalid/key.asc"], 0x9000);
+    let counter = answer(&[&tlv(0x7a, &tlv(0x93, &[0, 0, 7]))], 0x9000);
+    let mut fake = Fake::new(
+        &[],
+        &[
+            OK,
+            &first,
+            &answer(&[rest], 0x9000),
+            &holder,
+            &url,
+            &answer(&[], 0x6982),
+            &counter,
+        ],
+    );
     let text = go("openpgp info --reader R", &mut fake).unwrap();
     let more = [0, 0xc0, 0, 0, u8::try_from(rest.len()).unwrap()];
-    assert_eq!(fake.sent(), [PGP_SELECT, &[0, 0xca, 0, 0x6e, 0], &more]);
+    assert_eq!(
+        fake.sent(),
+        [
+            PGP_SELECT,
+            &[0, 0xca, 0, 0x6e, 0],
+            &more,
+            &[0, 0xca, 0, 0x65, 0],
+            &[0, 0xca, 0x5f, 0x50, 0],
+            &[0, 0xca, 0, 0x5e, 0],
+            &[0, 0xca, 0, 0x7a, 0],
+        ]
+    );
     for line in [
         "OpenPGP version: 3.4",
         "serial: 12345",
@@ -84,6 +116,12 @@ fn openpgp_info_reads_the_application_data_without_a_pin() {
         "  generated: 2001-09-09 01:46:40 UTC",
         "  touch: cached",
         "  fingerprint: none",
+        "name: Doe, Ren\u{e9} Q",
+        "language preferences: frde",
+        "sex: female",
+        "URL: https://example.invalid/key.asc",
+        "login data: not read (the card answered 6982)",
+        "signatures made: 7",
     ] {
         assert!(text.contains(line), "{line}: {text}");
     }

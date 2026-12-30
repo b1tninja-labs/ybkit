@@ -160,6 +160,34 @@ Yubico documents it for the NEO's applet; on later keys it is inferred. A card w
 `certificates export` prints PEM. In Windows PowerShell 5.1, `>` writes UTF-16, which `certificates import` refuses;
 use `| Set-Content -Encoding ascii <file>`. These have been tested against fake devices only.
 
+## OpenPGP keys
+
+    ybkit openpgp info --reader <name>
+    ybkit openpgp keys info sig|dec|aut|att --reader <name>
+    ybkit openpgp keys generate sig|dec|aut --algorithm <name> --reader <name>
+    ybkit openpgp keys export-public --user-id "Name <name@example.org>" --reader <name>
+
+`info` shows the applet version and serial number, the cardholder data, URL and login data, the PIN tries left, the
+signature counter and, for each key, its origin, algorithm, fingerprint, generation time and touch setting. `keys info`
+shows one of them with its public key, and whether the card's fingerprint is that key's. Neither sends a PIN.
+
+`keys generate` **overwrites the key in that slot for good**. It says first whether a key is there, asks for
+`GENERATE-SIGNATURE-KEY` (or `-DECRYPTION-`, `-AUTHENTICATION-`) and then the admin PIN, and records the new key's
+fingerprint and generation time on the card. The names are `rsa2048`, `rsa3072`, `rsa4096`, `nistp256`, `nistp384`,
+`nistp521`, `brainpoolP256r1`, `brainpoolP384r1`, `brainpoolP512r1`, `ed25519` (`sig`, `aut`) and `cv25519` (`dec`);
+only what the card lists for the slot can be made. `secp256k1` is not offered. Changing a slot's algorithm deletes the
+key in it, so a generation that fails after that step leaves the slot without its old key, and the error says so.
+`ybkit` has no command to write a fingerprint on its own.
+
+`keys export-public` prints an armored public key that `gpg --import` takes: the signature key as the primary key, the
+decryption and authentication keys as subkeys, signed on the card with the user PIN. There is **no signing subkey**:
+`gpgkit` does not build the back signature one needs, so the authentication key is bound for authentication only. The
+card signs once for the user ID and once per subkey, so a touch policy asks for a touch each time and the counter goes
+up each time. The private keys never leave the card, and `gpg` finds them by its own `gpg --card-status`. Signatures of
+RSA, `nistp256` and `nistp384` keys are checked before printing; `gpg` checks the others on import. In Windows
+PowerShell 5.1 write it with `| Set-Content -Encoding ascii <file>`. All of this has been tested against fake devices
+only.
+
 ## Configuration and OATH accounts
 
     ybkit config usb --device <path or instance id> [--enable <app>] [--disable <app>] [--lock-code] ...
