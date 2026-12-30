@@ -1241,6 +1241,7 @@ fn other_command_lines_are_refused_without_asking_for_anything() {
         "piv keys generate 96",
         "piv keys generate 9a --algorithm ed25519",
         "piv keys generate 9a --pin-policy",
+        "piv certificates generate 9a --subject --valid-days",
         "piv keys generate 9a --pin-policy once --pin-policy never",
         "piv keys move 9a 9a",
         "piv keys move f9 9a",

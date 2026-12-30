@@ -14,7 +14,7 @@ use ybkit::otp::status::{Status, read_status};
 use ybkit::{Command, otp};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::admin::{Host, USAGE, apdu, ask, ask_new, confirm, exchange, select};
+use crate::admin::{self, Host, USAGE, apdu, ask, ask_new, confirm, exchange, select};
 use crate::oath::exchange_secret;
 use crate::pcsc::Transmit;
 
@@ -72,10 +72,8 @@ impl<'a> Options<'a> {
                 ("--digits", Verb::Hotp) => &mut options.digits,
                 _ => return None,
             };
-            let [given, rest @ ..] = words else {
-                return None;
-            };
-            words = rest;
+            let given = admin::value(words.first())?;
+            words = &words[1..];
             if value.replace(given).is_some() || given.is_empty() {
                 return None;
             }

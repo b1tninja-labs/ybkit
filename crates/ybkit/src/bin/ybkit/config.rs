@@ -20,7 +20,7 @@ use ybkit::management::{
 
 use zeroize::Zeroizing;
 
-use crate::admin::{Host, apdu, ask, confirm, exchange, select};
+use crate::admin::{Host, apdu, ask, confirm, exchange, select, value};
 use crate::{device, info};
 
 /// Packets of other channels to pass over before giving up.
@@ -170,7 +170,7 @@ fn parse_usb<'a>(args: &[&'a str]) -> Result<Usb<'a>, String> {
     let mut words = args.iter();
     while let Some(&word) = words.next() {
         match word {
-            "--device" => once(&mut usb.device, *words.next().ok_or_else(usage)?)?,
+            "--device" => once(&mut usb.device, value(words.next()).ok_or_else(usage)?)?,
             "--enable" => usb.enable |= application(words.next())?,
             "--disable" => usb.disable |= application(words.next())?,
             "--enable-all" => usb.enable_all = true,
@@ -360,7 +360,7 @@ fn set_lock_code(args: &[&str], host: &mut impl Host) -> Result<String, String> 
     let mut words = args.iter();
     while let Some(&word) = words.next() {
         match word {
-            "--device" => once(&mut name, *words.next().ok_or_else(usage)?)?,
+            "--device" => once(&mut name, value(words.next()).ok_or_else(usage)?)?,
             "--lock-code" => current = true,
             "--clear" => clear = true,
             _ => return Err(usage()),

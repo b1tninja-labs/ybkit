@@ -284,6 +284,14 @@ fn refusals_before_the_device_is_opened() {
     for (words, typed) in [
         ("usb --device d", &[][..]),
         ("usb --disable oath", &[]),
+        (
+            "usb --device --lock-code --disable oath",
+            &["DISABLE-APPLICATIONS"],
+        ),
+        (
+            "set-lock-code --device --lock-code",
+            &["SET-LOCK-CODE", NEW, NEW],
+        ),
         ("usb --device d --disable ccid", &[]),
         ("usb --device d --enable oath --disable oath", &[]),
         ("usb --device d --enable-all --disable oath", &[]),

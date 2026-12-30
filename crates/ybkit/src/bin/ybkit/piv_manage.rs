@@ -17,7 +17,7 @@ pub mod x509;
 use ybkit::piv::auth::ManagementKeyAlgorithm;
 use ybkit::piv::{KeyAlgorithm, PinPolicy, SLOT_ATTESTATION, TouchPolicy};
 
-use crate::admin::Host;
+use crate::admin::{self, Host};
 
 /// A key slot, or none for a word that names no slot.
 fn slot(word: &str) -> Option<u8> {
@@ -75,7 +75,7 @@ impl<'a> Options<'a> {
         let mut rest = words.iter();
         while let Some(&word) = rest.next() {
             if valued.contains(&word) {
-                let value = *rest.next()?;
+                let value = admin::value(rest.next())?;
                 if out.values.iter().any(|&(name, _)| name == word) {
                     return None;
                 }

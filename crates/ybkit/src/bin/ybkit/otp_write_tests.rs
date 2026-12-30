@@ -205,6 +205,20 @@ fn what_was_generated_is_not_lost_when_the_write_cannot_be_confirmed() {
 }
 
 #[test]
+fn a_missing_value_does_not_take_the_next_flag() {
+    for words in [
+        "otp chalresp 1 --reader --generate",
+        "otp calculate 1 --challenge --reader --reader r",
+    ] {
+        let mut host = Fake::new(&["OVERWRITE-SLOT-1"], &[]);
+        let words: Vec<&str> = words.split(' ').collect();
+        let error = run(&words, &mut host).unwrap_err();
+        assert!(error.starts_with("usage:"), "{words:?}: {error}");
+        assert_eq!(host.sent().len(), 0);
+    }
+}
+
+#[test]
 fn a_refused_line_sends_nothing() {
     let chalresp: &[&str] = &["chalresp", "1", "--reader", "r"];
     let locked: &[&str] = &["hotp", "1", "--new-access-code", "--reader", "r"];

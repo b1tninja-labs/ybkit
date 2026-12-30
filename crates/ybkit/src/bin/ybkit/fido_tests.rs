@@ -857,3 +857,10 @@ fn a_protected_application_is_unlocked_before_a_named_account() {
     assert_eq!(text, "hot  012345");
     assert_eq!(fake.sent()[4], calculate("hot", &[]));
 }
+
+#[test]
+fn an_rp_id_is_not_taken_from_the_next_flag() {
+    use crate::fido::config::Change;
+    assert!(Change::min_length(&["8", "--rp-id", "example.com"]).is_some());
+    assert!(Change::min_length(&["8", "--rp-id", "--rp-id"]).is_none());
+}

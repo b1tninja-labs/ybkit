@@ -44,6 +44,7 @@ impl Change {
         let length = length.parse().ok()?;
         let mut rp_ids = Vec::new();
         while let ["--rp-id", id, more @ ..] = rest {
+            crate::admin::value(Some(id))?;
             rp_ids.push((*id).to_owned());
             rest = more;
         }

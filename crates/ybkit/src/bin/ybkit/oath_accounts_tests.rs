@@ -473,3 +473,17 @@ fn a_name_that_cannot_be_typed_is_marked_and_nothing_acts_on_it() {
         assert_eq!((card.opened.len(), card.said.len()), (0, 0), "{words:?}");
     }
 }
+
+#[test]
+fn an_option_without_its_value_does_not_take_the_next_flag() {
+    for words in [
+        "add a --issuer --touch --generate --reader r",
+        "add a --generate --reader --force",
+        "add a --generate --period --touch --reader r",
+    ] {
+        let mut card = fake(&[], &[]);
+        let error = go(words, &mut card).unwrap_err();
+        assert!(error.starts_with("usage:"), "{words}: {error}");
+        assert_eq!(card.opened.len(), 0, "{words}");
+    }
+}

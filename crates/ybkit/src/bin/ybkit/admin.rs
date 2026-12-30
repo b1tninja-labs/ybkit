@@ -285,6 +285,12 @@ fn codes_wanted<'a>(words: &[&'a str]) -> Option<info::Wanted<'a>> {
     Some(wanted)
 }
 
+/// The value of an option: the next word, unless it is another option, so that a value left out
+/// does not swallow a flag.
+pub fn value<'a>(word: Option<&&'a str>) -> Option<&'a str> {
+    word.copied().filter(|word| !word.starts_with("--"))
+}
+
 /// Say what is about to be lost and go on only if `word` is typed exactly.
 pub fn confirm(host: &mut impl Host, word: &str, loss: &str) -> Result<(), String> {
     host.say(loss);

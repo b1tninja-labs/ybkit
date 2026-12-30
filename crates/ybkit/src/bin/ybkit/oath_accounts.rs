@@ -10,7 +10,7 @@ use ybkit::oath::command::{self, Credential, Factor, NAME_LIMIT};
 use ybkit::oath::{Algorithm, response};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::admin::{Host, apdu, ask, confirm, exchange};
+use crate::admin::{self, Host, apdu, ask, confirm, exchange};
 use crate::names::{self, shown};
 use crate::oath::unlocked_selected;
 use crate::pcsc::Transmit;
@@ -78,7 +78,7 @@ fn parse<'a>(args: &[&'a str]) -> Result<Line<'a>, String> {
                 continue;
             }
         };
-        let value = *words.next().ok_or_else(usage)?;
+        let value = admin::value(words.next()).ok_or_else(usage)?;
         if value.is_empty() || slot.replace(value).is_some() {
             return Err(usage());
         }
