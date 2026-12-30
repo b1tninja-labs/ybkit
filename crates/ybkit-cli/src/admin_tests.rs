@@ -109,6 +109,8 @@ struct Fake {
     replies: VecDeque<Vec<u8>>,
     /// What the random source gives, draw by draw.
     random: VecDeque<Vec<u8>>,
+    /// What any file the command line names holds.
+    file: Vec<u8>,
 }
 
 impl Host for Fake {
@@ -150,6 +152,10 @@ impl Host for Fake {
 
     fn now(&self) -> u64 {
         NOW
+    }
+
+    fn read_file(&mut self, _path: &str) -> Result<Vec<u8>, String> {
+        Ok(self.file.clone())
     }
 
     fn open_hid(&mut self, path: &str) -> Result<FakeHid, String> {
@@ -218,6 +224,9 @@ mod secrets;
 
 #[path = "otp_write_tests.rs"]
 mod otp_write;
+
+#[path = "openpgp_manage_tests.rs"]
+mod openpgp_manage;
 
 fn go(words: &str, fake: &mut Fake) -> Result<String, String> {
     let words: Vec<&str> = words.split(' ').collect();

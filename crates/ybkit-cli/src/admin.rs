@@ -28,6 +28,16 @@ pub const USAGE: &str = "  ybkit readers
   ybkit openpgp change-admin-pin --reader <name>
   ybkit openpgp unblock-pin      --reader <name>   (with the admin PIN)
   ybkit openpgp reset            --reader <name>   (erases the OpenPGP application)
+  ybkit openpgp change-reset-code       --reader <name>
+  ybkit openpgp unblock-pin --reset-code --reader <name>
+  ybkit openpgp set-signature-policy once|always             --reader <name>
+  ybkit openpgp keys set-touch sig|dec|aut|att off|on|fixed|cached|cached-fixed --reader <name>
+  ybkit openpgp keys info att           --reader <name>
+  ybkit openpgp keys attest sig|dec|aut [--verify user-signing|user|admin] --reader <name>
+                                           (writes over that key's certificate)
+  ybkit openpgp certificates export sig|dec|aut|att          --reader <name>   (PEM on stdout)
+  ybkit openpgp certificates import sig|dec|aut|att <file>   --reader <name>   (PEM or DER)
+  ybkit openpgp certificates delete sig|dec|aut              --reader <name>
   ybkit piv change-pin  --reader <name>
   ybkit piv change-puk  --reader <name>
   ybkit piv unblock-pin --reader <name>            (with the PUK)
@@ -76,6 +86,18 @@ pub trait Host {
     fn open_hid(&mut self, path: &str) -> Result<Self::Hid, String>;
     /// Fill `buffer` from the operating system's random source.
     fn random(&mut self, buffer: &mut [u8]) -> Result<(), String>;
+    /// The bytes of a file the command line names, never more than one past
+    /// [`openpgp::manage::FILE_LIMIT`].
+    fn read_file(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        let failed = |error| format!("cannot read the file named: {error}; nothing was sent");
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .map_err(failed)?
+            .take(openpgp::manage::FILE_LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(failed)?;
+        Ok(bytes)
+    }
 }
 
 /// Carry out one of these command lines. The error for any other never repeats what was typed, in
@@ -119,6 +141,13 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
         }
         ["fido", "credentials", "list", "--device", name] if !name.is_empty() => {
             fido::credentials(&device::path(name), host)
+        }
+        ["openpgp", ref words @ .., "--reader", reader]
+            if !reader.is_empty() && openpgp::manage::Manage::parse(words).is_some() =>
+        {
+            openpgp::manage::Manage::parse(words)
+                .ok_or_else(usage)?
+                .run(reader, host)
         }
         ["openpgp", action, "--reader", reader] if !reader.is_empty() => {
             let action = openpgp::Action::parse(action).ok_or_else(usage)?;

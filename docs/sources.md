@@ -547,6 +547,42 @@ Not built, for want of a page: `static` (no page maps a password or a keyboard l
 for swap, update, challenge-response and NDEF, and `application-otp/hid.html`, `slots.html` and `modhex.html`, would
 settle these if imported. Nothing here was run against a key.
 
+## OpenPGP writes, certificates and attestation from the command line
+
+Read 2026-12-29 for `crates/ybkit-cli/src/openpgp/manage.rs`. No `ykman` or other implementation source; `gpgkit` is
+used through its public interface.
+
+| Source | Sections | Used for |
+|---|---|---|
+| `gnupg:openpgp-card` (`2d2652a2bd69`) | §4.3.4, §7.2.4 | the resetting code (at least 8, three tries), `RESET RETRY COUNTER` with `P1` `00` |
+| the same | §4.4.2, §4.4.3.6, §4.4.3.7 | `D3`, `C4`, `D6` to `D8`, `7F21`, deleting with no data, the permanent touch flag, the bit that lets `C4` be written, the certificate's longest length |
+| the same | §7.2.2, §7.2.5 to §7.2.8, §7.7 | `VERIFY` references `81` to `83`, `SELECT DATA`, `GET DATA` and `61xx`, `PUT DATA`, chaining |
+| `yubico:pgp-attestation` (`77da864a47a8`) | the whole page | `80 FB`, its slot order, `FC` and its 2048 bytes, `DA` to `DD`, `D9` |
+| `yubico:openpgp-enhancements` (`d700f8246781`) | the whole page | certificate slots, firmware 5.2.3 |
+| `RFC 7468` | §2, §3, §5.1, §5.2 | the textual encoding of a certificate (verified erratum 4508 is in the §3 grammar of the boundary) |
+| `RFC 4648` | §3.2, §3.3, §3.5, §4, §10 | base64, its padding and test vectors |
+
+Choices and inferences:
+
+- **`set-retries` for OpenPGP is not built.** `yubico search` turned up the `PIV` command only, and
+  `gnupg:openpgp-card` has none.
+- **Attestation asks for no PIN unless `--verify` is given.** The pages name none. Which of the three references a key
+  wants, if any, is left to the person.
+- **`FC` is written like the certificate,** with `P1` `P2` set to `00 FC`, and held to what the card announces for
+  chaining and extended lengths. `FC` is not emptied: no page read says it can be.
+- **The resetting code takes the user PIN's format** (§4.3.4: the same as for `PW1`; `C4` has no format bit for it).
+- **A touch setting is read before the admin PIN is sent,** and a permanent one (`02`, `04`) is refused. A card that
+  reports no flag for `sig`, `dec` or `aut` in `6E` is refused too. Whether a factory reset undoes a fixed `D9` is not
+  said by any page read.
+- **The cardholder certificate is taken to be the whole answer of `GET DATA 7F21`,** as in the §7.2.6 example, and is
+  exported only if it is one `DER` `SEQUENCE`.
+- **A `KDF` card is sent derived values** (§4.3.2): each `PIN` and code goes through the parent module's `S2K`, the
+  user `PIN` with salt `84`, the resetting code with `85` (a new one for `D3` too) and the admin `PIN` with `86`. §4.3.2
+  makes `85` the resetting code's and says all codes in the card then have derived content. A `KDF` with no `85` is
+  refused for the two commands that take the code; the other salts are not used in its place. The test values for the
+  user and admin `PIN` are the section's example; those for the code were computed with Python's `hashlib`.
+- **Nothing here was run against a key.** Every test uses a fake card.
+
 ## Reading log
 
 | Date | What | Result |
@@ -564,3 +600,4 @@ settle these if imported. Nothing here was run against a key.
 | 2026-12-29 | the sections of "PIN changes and resets from the command line" | `PIN` and reset subcommands built over fake devices |
 | 2026-12-29 | the sections of "Read-only commands"; the `ykman` documentation pages for `docs/ykman-parity.md` | read-only subcommands built over fake devices |
 | 2026-12-29 | the sections of "Cryptography for the command line" | `OATH` password, `FIDO` `PIN` and credential list, `OpenPGP` `KDF` built over fake devices |
+| 2026-12-29 | the sections of "OpenPGP writes, certificates and attestation from the command line" | reset code, signature policy, touch, attestation and certificate subcommands built over fake devices; OpenPGP `set-retries` not served |

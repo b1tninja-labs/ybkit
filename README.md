@@ -90,6 +90,27 @@ key on USB may refuse. Tested against fake devices only, never against a key. Wh
 bytes `calculate` sends are inferred (`docs/sources.md`, "OTP slot writes"): check a slot before relying on it. Not
 built: `static`, `delete`, `swap`, `settings`, an existing access code.
 
+## OpenPGP keys and certificates
+
+    ybkit openpgp change-reset-code --reader <name>
+    ybkit openpgp unblock-pin --reset-code --reader <name>
+    ybkit openpgp set-signature-policy once|always --reader <name>
+    ybkit openpgp keys info att --reader <name>
+    ybkit openpgp keys set-touch sig|dec|aut|att off|on|fixed|cached|cached-fixed --reader <name>
+    ybkit openpgp keys attest sig|dec|aut [--verify user-signing|user|admin] --reader <name>
+    ybkit openpgp certificates export sig|dec|aut|att --reader <name>
+    ybkit openpgp certificates import sig|dec|aut|att <file> --reader <name>
+    ybkit openpgp certificates delete sig|dec|aut --reader <name>
+
+Each command that writes asks for a word first, except unblocking with the reset code, which like the other PIN
+commands asks only for the codes. `fixed` and `cached-fixed` touch settings cannot be changed afterwards, and replacing
+the attestation certificate loses the factory one for good. `attest` writes over the key's certificate. Yubico's page
+names no PIN for it: if the key answers 6982, choose one with `--verify`.
+On a card set to derived (KDF) PINs, the reset code is derived too, with the salt the card keeps for it.
+
+`certificates export` prints PEM. In Windows PowerShell 5.1, `>` writes UTF-16, which `certificates import` refuses;
+use `| Set-Content -Encoding ascii <file>`. These have been tested against fake devices only.
+
 ## Develop
 
     cargo fmt --check

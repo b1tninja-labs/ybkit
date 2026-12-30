@@ -1,6 +1,8 @@
 //! The `OpenPGP` card application: change and unblock `PIN`s, factory reset. The commands are
 //! `gpgkit`'s; section numbers are those of `gnupg:openpgp-card`.
 
+pub mod manage;
+
 use std::fmt::Write as _;
 
 use gpgkit::{
@@ -126,6 +128,8 @@ struct Derivation {
     count: u32,
     user_salt: Vec<u8>,
     admin_salt: Vec<u8>,
+    /// The salt of the resetting code (`85`), which a card may leave out.
+    reset_salt: Option<Vec<u8>>,
 }
 
 /// What is sent for `typed`: the `PIN` itself, or its derived value.
@@ -502,6 +506,7 @@ fn derivation(card: &mut dyn Transmit) -> Result<Option<Derivation>, String> {
         count,
         user_salt: user.to_vec(),
         admin_salt: admin.to_vec(),
+        reset_salt: kdf.resetting_code_salt.map(<[u8]>::to_vec),
     }))
 }
 

@@ -92,15 +92,17 @@ A password-protected application is unlocked with its password, asked for on sta
 | `openpgp reset` | `openpgp reset --reader` | done | |
 | `openpgp access change-pin`, `change-admin-pin` | the same words | done | derived (KDF) PINs are computed; no PIN block format |
 | `openpgp access unblock-pin` with the admin PIN | `openpgp unblock-pin` | done | |
-| `openpgp access unblock-pin --reset-code` | | library only | `gpgkit` |
-| `openpgp access change-reset-code` | | library only | `gpgkit` |
-| `openpgp access set-retries` | | needs a specification | |
-| `openpgp access set-signature-policy` | | library only | `gpgkit`; `openpgp info` shows the policy |
-| `openpgp keys info` | `openpgp info` | done | the three standard keys; the attestation key is not shown |
-| `openpgp keys set-touch` | | library only | |
-| `openpgp keys import att` | | not built | the attestation key template is known, the import is not built |
-| `openpgp keys attest` | | library only | overwrites that key's cardholder certificate; `yubico:pgp-attestation` names no PIN |
-| `openpgp certificates import`, `export`, `delete` | | library only | `gpgkit` and `select_certificate`; PEM is not built |
+| `openpgp access unblock-pin --reset-code` | `openpgp unblock-pin --reset-code` | done | derived (KDF) codes are computed; no PIN block format |
+| `openpgp access change-reset-code` | `openpgp change-reset-code` | done | asks for `SET-RESET-CODE`; derived (KDF) codes are computed; clearing the code is not built |
+| `openpgp access set-retries` | | needs a specification | no served page gives the OpenPGP command |
+| `openpgp access set-signature-policy` | `openpgp set-signature-policy once\|always` | done | refused if the card does not say `C4` can be written |
+| `openpgp keys info` | `openpgp info`, `openpgp keys info att` | done | the attestation key's `DA` to `DD` as bytes, and `D9` |
+| `openpgp keys set-touch` | `openpgp keys set-touch` | done | `sig`, `dec`, `aut`, `att`; a fixed policy asks for `PERMANENT-TOUCH` |
+| `openpgp keys import att` | | not built | the attestation key template is known; the import and reading a private key file are not built |
+| `openpgp keys attest` | `openpgp keys attest` | done | overwrites that key's cardholder certificate, then prints it; `--verify` sends a PIN first, since `yubico:pgp-attestation` names none; `att` is not a choice |
+| `openpgp certificates export` | `openpgp certificates export` | done | `sig`, `dec`, `aut`, `att`; PEM on standard output, no file or DER option |
+| `openpgp certificates import` | `openpgp certificates import` | done | PEM or DER, one certificate; `att` replaces the factory one for good |
+| `openpgp certificates delete` | `openpgp certificates delete` | done | `sig`, `dec`, `aut`. Not `att`: no page read says `FC` can be emptied |
 
 ## OTP
 
