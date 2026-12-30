@@ -145,7 +145,25 @@ fn pkcs8(der: &[u8]) -> Option<Parsed> {
     }
 }
 
+/// The `PEM` blocks of `file` that say they hold a private key.
+fn private_key_blocks(file: &[u8]) -> usize {
+    file.split(|&byte| byte == b'\r' || byte == b'\n')
+        .filter_map(|line| {
+            let line = line.trim_ascii_end();
+            let start = line.windows(11).position(|at| at == b"-----BEGIN ")?;
+            Some(&line[start..])
+        })
+        .filter(|line| line.ends_with(b"PRIVATE KEY-----"))
+        .count()
+}
+
 fn read_private_key(file: &[u8]) -> Result<Parsed, String> {
+    if private_key_blocks(file) > 1 {
+        return Err(
+            "the file holds more than one private key; give the one to import. Nothing was sent"
+                .to_owned(),
+        );
+    }
     let parsed = if let Some(der) = pem_block(file, "PRIVATE KEY") {
         pkcs8(&der)
     } else if let Some(der) = pem_block(file, "EC PRIVATE KEY") {
@@ -155,11 +173,28 @@ fn read_private_key(file: &[u8]) -> Result<Parsed, String> {
     } else {
         pkcs8(file).or_else(|| rsa(file)).or_else(|| ec(file, None))
     };
-    parsed.ok_or_else(|| {
+    let parsed = parsed.ok_or_else(|| {
         "the file is not an unencrypted RSA (1024 to 4096 bits, exponent 65537), P-256 or P-384 \
          private key in DER or PEM; nothing was sent"
             .to_owned()
-    })
+    })?;
+    // The card reports its point uncompressed, so no other form could be compared with it after
+    // the slot has been written (`RFC 5480` §2.2: `04`, or `02` and `03` compressed).
+    if let Parsed::Ec {
+        scalar,
+        point: Some(point),
+        ..
+    } = &parsed
+    {
+        if point.first() != Some(&4) || point.len() != 1 + 2 * scalar.len() {
+            return Err(
+                "the public key in the file is not an uncompressed point; rewrite the file with \
+                 one (or without a public key). Nothing was sent"
+                    .to_owned(),
+            );
+        }
+    }
+    Ok(parsed)
 }
 
 /// Whether the public key the card reports is the one of the file, where the file has one.

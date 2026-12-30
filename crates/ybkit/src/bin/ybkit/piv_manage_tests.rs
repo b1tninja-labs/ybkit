@@ -677,6 +677,61 @@ fn a_private_key_file_that_cannot_be_read_sends_nothing() {
     }
 }
 
+/// [`ec_key`] with a public key field holding `point`.
+fn ec_key_with(point: &[u8]) -> Vec<u8> {
+    let curve = x509::tlv(0xa0, &[&h("06 08 2a8648ce3d030107")]);
+    let public = x509::tlv(0xa1, &[&x509::tlv(0x03, &[&[0], point])]);
+    let version = x509::integer(&[1]);
+    let scalar = x509::tlv(0x04, &[&[0x11; 32]]);
+    x509::tlv(0x30, &[&version, &scalar, &curve, &public])
+}
+
+#[test]
+fn a_compressed_public_point_is_refused_before_anything_is_written() {
+    let compressed = cat(&[&[2], &[0xab; 32]]);
+    let short = cat(&[&[4], &[0xab; 63]]);
+    for point in [compressed, short] {
+        let mut fake = with_file(ec_key_with(&point));
+        let typed = ["OVERWRITE-KEY", TDES_KEY];
+        let error = go(
+            "piv keys import 9a k",
+            &typed,
+            &Script::default(),
+            &mut fake,
+        )
+        .unwrap_err();
+        assert!(error.contains("uncompressed"), "{error}");
+        assert_eq!((fake.opened, fake.said.len()), (0, 0));
+    }
+    let mut fake = with_file(ec_key_with(&point()));
+    let error = go("piv keys import 9a k", &[], &Script::default(), &mut fake).unwrap_err();
+    assert!(fake.said.len() > 1, "{error}");
+}
+
+#[test]
+fn a_file_with_two_private_keys_is_refused_before_anything_is_written() {
+    let one = pem::encode_as("EC PRIVATE KEY", &ec_key());
+    for second in [
+        "EC PRIVATE KEY",
+        "PRIVATE KEY",
+        "RSA PRIVATE KEY",
+        "OPENSSH PRIVATE KEY",
+    ] {
+        let other = pem::encode_as(second, &ec_key());
+        for file in [
+            format!("{one}\n{other}\n"),
+            format!("\u{feff}{other}\n{one}\n"),
+        ] {
+            let mut fake = with_file(file.into_bytes());
+            let typed = ["OVERWRITE-KEY", TDES_KEY];
+            let line = "piv keys import 9a k";
+            let error = go(line, &typed, &Script::default(), &mut fake).unwrap_err();
+            assert!(error.contains("more than one private key"), "{error}");
+            assert_eq!((fake.opened, fake.said.len()), (0, 0));
+        }
+    }
+}
+
 // --- certificates ---
 
 #[test]
