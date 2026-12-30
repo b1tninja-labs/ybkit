@@ -10,6 +10,9 @@ use super::{
 pub use crate::Command;
 use crate::{Error, tlv};
 
+/// `INS` of [`rename`].
+const RENAME_INS: u8 = 0x05;
+
 /// The longest credential name the specification allows.
 pub const NAME_LIMIT: usize = 64;
 
@@ -224,6 +227,19 @@ pub fn delete(name: &[u8]) -> Result<Command, Error> {
     let mut data = Vec::new();
     named(&mut data, name)?;
     Ok(command(Instruction::Delete.code(), 0x00, 0x00, data))
+}
+
+/// Rename a credential (`yubico:oath-commands§Rename credential`, firmware 5.3.0; the
+/// specification does not have the instruction). The key is kept.
+///
+/// # Errors
+///
+/// When either name is over [`NAME_LIMIT`].
+pub fn rename(name: &[u8], new: &[u8]) -> Result<Command, Error> {
+    let mut data = Vec::new();
+    named(&mut data, name)?;
+    named(&mut data, new)?;
+    Ok(command(RENAME_INS, 0x00, 0x00, data))
 }
 
 /// Return the applet to its just-installed state (`ykoath§RESET INSTRUCTION`). **This destroys

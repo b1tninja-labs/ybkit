@@ -43,8 +43,8 @@ A row that names two needs has both.
 | `ykman` | `ybkit` | Status | Note |
 |---|---|---|---|
 | `config usb --list`, `config nfc --list` | `info` | done | shown as supported and enabled applications |
-| `config usb --enable`, `--disable`, `--enable-all`, timeouts, touch eject | | library only | `management::write` builds the data; no page gives `CCID` `P1`/`P2`, and the `FIDO` write is not sent |
-| `config usb --lock-code`, `config set-lock-code` (`--clear`) | | library only | same builder; `--generate` is not built |
+| `config usb --enable`, `--disable`, `--enable-all`, timeouts, touch eject | `config usb --device` | done | firmware 5, over `FIDO` `HID` only; refuses to leave neither `u2f` nor `fido2` on `USB`; no reboot, so unplug the key afterwards; also `--remote-wakeup` |
+| `config usb --lock-code`, `config set-lock-code` (`--clear`) | `config usb --lock-code`, `config set-lock-code` | done | codes from standard input; `--generate` is not built |
 | `config nfc --enable`, `--disable`, `--restrict` | | needs a specification | the pages disagree on the NFC write tag (`docs/sources.md`) |
 | `config mode` | | needs a specification | keys before the 5 series |
 | `config reset` | | not built | Bio Multi-protocol only; `yubico:bio-mpe` gives the bytes |
@@ -78,10 +78,10 @@ A password-protected application is unlocked with its password, asked for on sta
 | `oath accounts code` | `oath accounts code --reader` | done | every TOTP account that needs no touch |
 | `oath accounts code QUERY`, `--single` | | not built | |
 | `oath accounts code` of an HOTP or touch account | | library only | `calculate`; it moves the counter or waits for a touch |
-| `oath accounts add` | | library only | `put`; Base32 input, `--generate` and PSKC output are not built |
-| `oath accounts uri` | | not built | parsing `otpauth://`, then `put` |
-| `oath accounts delete` | | library only | |
-| `oath accounts rename` | | not built | `yubico:oath-commands§Rename credential` gives it; `ykoath` does not |
+| `oath accounts add` | `oath accounts add --reader` | done | Base32 secret from standard input, or `--generate` (printed once, after the write); issuer, type, hash, digits, period, touch and `--force`; no initial counter or PSKC output |
+| `oath accounts uri` | | needs a specification | `IANA` registers `otpauth` as provisional; no served document gives its fields |
+| `oath accounts delete` | `oath accounts delete --reader` | done | the whole name as listed, not a search |
+| `oath accounts rename` | `oath accounts rename --reader` | done | firmware 5.3; whole names; a period cannot change |
 | `oath accounts import` (PSKC) | | not built | encrypted files need cryptography |
 
 ## OpenPGP

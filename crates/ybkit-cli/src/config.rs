@@ -1,0 +1,409 @@
+//! `config usb` and `config set-lock-code`: the device configuration, written over `CTAPHID`
+//! (`yubico:config-reference§Writing Information`).
+//!
+//! One write is sent, once, between two reads of the device information: the first to refuse what
+//! must not be sent, the second to see whether the key took it. Reboot is never asked for, since
+//! its tag is also given to another setting.
+//!
+//! The `FIDO` interface is the only one `ybkit` can write through, so a change that would leave
+//! neither `FIDO` application enabled on `USB` is refused.
+
+use std::io::{Read, Write};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use ybkit::management::read::{CapabilityBytes, DeviceInfo};
+use ybkit::management::write::WriteRequest;
+use ybkit::management::{
+    Capability, DeviceFlag, FIDO_READ_COMMAND, FIDO_WRITE_COMMAND, LOCK_LENGTH,
+};
+
+use zeroize::Zeroizing;
+
+use crate::admin::{Host, ask, confirm};
+use crate::device;
+
+/// Packets of other channels to pass over before giving up.
+const PACKET_LIMIT: usize = 256;
+/// The names `--enable` and `--disable` take. `CCID` is "not settable".
+const NAMES: [(&str, Capability); 6] = [
+    ("otp", Capability::Otp),
+    ("u2f", Capability::U2f),
+    ("openpgp", Capability::OpenPgp),
+    ("piv", Capability::Piv),
+    ("oath", Capability::Oath),
+    ("fido2", Capability::Ctap2),
+];
+const FIDO: u16 = Capability::U2f.bit() | Capability::Ctap2.bit();
+
+const USAGE: &str = "usage:
+  ybkit config usb --device <HID path or Windows instance id> [--enable <app>]... [--disable <app>]...
+                   [--enable-all] [--autoeject-timeout <seconds>] [--chalresp-timeout <seconds>]
+                   [--touch-eject|--no-touch-eject] [--remote-wakeup|--no-remote-wakeup] [--lock-code]
+  ybkit config set-lock-code --device <...> [--lock-code] [--clear]
+Applications: otp u2f openpgp piv oath fido2.
+--lock-code asks for the current lock code. Lock codes are 32 hexadecimal digits on standard input.";
+
+const NFC: &str = "config nfc is not supported: the served Yubico pages give two different tags for \
+                   writing the NFC applications, so ybkit writes neither. `info` shows what is \
+                   enabled; nothing was sent";
+
+/// What the command line asks of `config usb`.
+#[derive(Default)]
+struct Usb<'a> {
+    device: Option<&'a str>,
+    enable: u16,
+    disable: u16,
+    enable_all: bool,
+    auto_eject: Option<u16>,
+    chalresp: Option<u8>,
+    touch_eject: Option<bool>,
+    remote_wakeup: Option<bool>,
+    lock_code: bool,
+}
+
+/// Carry out `config ...`; `args` is what follows that word.
+pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
+    match args {
+        ["usb", rest @ ..] => usb(&parse_usb(rest)?, host),
+        ["set-lock-code", rest @ ..] => set_lock_code(rest, host),
+        ["nfc", ..] => Err(NFC.to_owned()),
+        _ => Err(USAGE.to_owned()),
+    }
+}
+
+fn application(name: Option<&&str>) -> Result<u16, String> {
+    NAMES
+        .iter()
+        .find(|(known, _)| Some(known) == name)
+        .map(|(_, capability)| capability.bit())
+        .ok_or_else(|| USAGE.to_owned())
+}
+
+/// Set an option that may be given once.
+fn once<T>(field: &mut Option<T>, value: T) -> Result<(), String> {
+    match field.replace(value) {
+        None => Ok(()),
+        Some(_) => Err(USAGE.to_owned()),
+    }
+}
+
+fn parse_usb<'a>(args: &[&'a str]) -> Result<Usb<'a>, String> {
+    let usage = || USAGE.to_owned();
+    let mut usb = Usb::default();
+    let mut words = args.iter();
+    while let Some(&word) = words.next() {
+        match word {
+            "--device" => once(&mut usb.device, *words.next().ok_or_else(usage)?)?,
+            "--enable" => usb.enable |= application(words.next())?,
+            "--disable" => usb.disable |= application(words.next())?,
+            "--enable-all" => usb.enable_all = true,
+            "--autoeject-timeout" => {
+                let seconds = words.next().and_then(|word| word.parse().ok());
+                once(&mut usb.auto_eject, seconds.ok_or_else(usage)?)?;
+            }
+            "--chalresp-timeout" => {
+                let seconds = words.next().and_then(|word| word.parse().ok());
+                once(&mut usb.chalresp, seconds.ok_or_else(usage)?)?;
+            }
+            "--touch-eject" => once(&mut usb.touch_eject, true)?,
+            "--no-touch-eject" => once(&mut usb.touch_eject, false)?,
+            "--remote-wakeup" => once(&mut usb.remote_wakeup, true)?,
+            "--no-remote-wakeup" => once(&mut usb.remote_wakeup, false)?,
+            "--lock-code" => usb.lock_code = true,
+            _ => return Err(usage()),
+        }
+    }
+    if usb.device.is_none_or(str::is_empty) {
+        return Err(usage());
+    }
+    if usb.enable & usb.disable != 0 || (usb.enable_all && usb.disable != 0) {
+        return Err("an application is both enabled and disabled; nothing was sent".to_owned());
+    }
+    let nothing = usb.enable == 0
+        && usb.disable == 0
+        && !usb.enable_all
+        && usb.auto_eject.is_none()
+        && usb.chalresp.is_none()
+        && usb.touch_eject.is_none()
+        && usb.remote_wakeup.is_none();
+    if nothing {
+        return Err(usage());
+    }
+    Ok(usb)
+}
+
+fn listed(bits: u16) -> String {
+    let names: Vec<&str> = NAMES
+        .iter()
+        .filter(|(_, capability)| bits & capability.bit() != 0)
+        .map(|(name, _)| *name)
+        .collect();
+    names.join(", ")
+}
+
+/// Ask for a lock code. Neither it nor what was typed instead is ever repeated.
+fn ask_lock(host: &mut impl Host, what: &str) -> Result<[u8; LOCK_LENGTH], String> {
+    let typed = ask(host, &format!("{what} (32 hexadecimal digits)"))?;
+    lock_code(&typed)
+}
+
+fn lock_code(typed: &str) -> Result<[u8; LOCK_LENGTH], String> {
+    let wrong = || "a lock code is 32 hexadecimal digits; nothing was sent".to_owned();
+    let typed = typed.trim();
+    if typed.len() != 2 * LOCK_LENGTH || !typed.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(wrong());
+    }
+    let mut code = [0; LOCK_LENGTH];
+    for (index, byte) in code.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&typed[2 * index..2 * index + 2], 16).map_err(|_| wrong())?;
+    }
+    Ok(code)
+}
+
+fn usb(asked: &Usb<'_>, host: &mut impl Host) -> Result<String, String> {
+    let name = asked.device.ok_or_else(|| USAGE.to_owned())?;
+    let (word, loss) = if asked.disable == 0 {
+        (
+            "WRITE-CONFIG",
+            format!("This overwrites configuration settings on: {name}"),
+        )
+    } else {
+        (
+            "DISABLE-APPLICATIONS",
+            format!(
+                "WARNING: this disables {} over USB on: {name}\nWhatever signs in or gets codes \
+                 through them stops working until they are enabled again.{}",
+                listed(asked.disable),
+                if asked.disable & Capability::Otp.bit() == 0 {
+                    ""
+                } else {
+                    "\nWithout otp, `ybkit info --reader` cannot read this key."
+                }
+            ),
+        )
+    };
+    confirm(host, word, &loss)?;
+    let unlock = if asked.lock_code {
+        Some(ask_lock(host, "Current lock code")?)
+    } else {
+        None
+    };
+    session(name, host, |before| plan_usb(asked, before, unlock))
+}
+
+/// The settings to send and what the key should report afterwards.
+fn plan_usb(
+    asked: &Usb<'_>,
+    before: &DeviceInfo,
+    unlock: Option<[u8; LOCK_LENGTH]>,
+) -> Result<(WriteRequest, DeviceInfo), String> {
+    let mut request = WriteRequest {
+        auto_eject_timeout: asked.auto_eject,
+        challenge_response_timeout: asked.chalresp,
+        unlock,
+        ..WriteRequest::default()
+    };
+    let mut after = before.clone();
+    if let Some(seconds) = asked.auto_eject {
+        after.auto_eject_timeout = Some(seconds);
+    }
+    if let Some(seconds) = asked.chalresp {
+        after.challenge_response_timeout = Some(seconds);
+    }
+    if asked.enable != 0 || asked.disable != 0 || asked.enable_all {
+        let (Some(CapabilityBytes::Two(supported)), Some(CapabilityBytes::Two(enabled))) =
+            (before.supported_usb, before.enabled_usb)
+        else {
+            return Err(
+                "the key does not report its USB applications in two bytes; nothing was \
+                        written"
+                    .to_owned(),
+            );
+        };
+        // Two bytes are read high byte first, as `report` does.
+        let supported = u16::from_be_bytes(supported);
+        let enabled = u16::from_be_bytes(enabled);
+        let missing = (asked.enable | asked.disable) & !supported;
+        if missing != 0 {
+            return Err(format!(
+                "the key does not support {} over USB; nothing was written",
+                listed(missing)
+            ));
+        }
+        let all = if asked.enable_all {
+            NAMES.iter().fold(0, |bits, (_, c)| bits | c.bit()) & supported
+        } else {
+            0
+        };
+        // Bits no option names are sent back as they were read.
+        let new = (enabled | asked.enable | all) & !asked.disable;
+        if new & FIDO == 0 {
+            return Err(
+                "refused: this leaves neither u2f nor fido2 enabled over USB, and ybkit writes \
+                 configuration only through them, so it could not be undone here; nothing was \
+                 written"
+                    .to_owned(),
+            );
+        }
+        if new != enabled {
+            request.enabled_usb = Some(new.to_be_bytes());
+            after.enabled_usb = Some(CapabilityBytes::Two(new.to_be_bytes()));
+        }
+    }
+    if asked.touch_eject.is_some() || asked.remote_wakeup.is_some() {
+        let mut flags = before
+            .device_flags
+            .ok_or("the key does not report its device flags; nothing was written")?;
+        for (wanted, flag) in [
+            (asked.touch_eject, DeviceFlag::Eject),
+            (asked.remote_wakeup, DeviceFlag::RemoteWakeup),
+        ] {
+            match wanted {
+                Some(true) => flags |= flag.code(),
+                Some(false) => flags &= !flag.code(),
+                None => {}
+            }
+        }
+        request.device_flags = Some(flags);
+        after.device_flags = Some(flags);
+    }
+    let unchanged = request.enabled_usb.is_none()
+        && request.auto_eject_timeout.is_none()
+        && request.challenge_response_timeout.is_none()
+        && request.device_flags.is_none();
+    if unchanged {
+        return Err("the key already has these applications; nothing was written".to_owned());
+    }
+    Ok((request, after))
+}
+
+fn set_lock_code(args: &[&str], host: &mut impl Host) -> Result<String, String> {
+    let usage = || USAGE.to_owned();
+    let (mut name, mut current, mut clear) = (None, false, false);
+    let mut words = args.iter();
+    while let Some(&word) = words.next() {
+        match word {
+            "--device" => once(&mut name, *words.next().ok_or_else(usage)?)?,
+            "--lock-code" => current = true,
+            "--clear" => clear = true,
+            _ => return Err(usage()),
+        }
+    }
+    let name = name.filter(|name| !name.is_empty()).ok_or_else(usage)?;
+    if clear {
+        confirm(
+            host,
+            "CLEAR-LOCK-CODE",
+            &format!(
+                "This removes the configuration lock code: anyone with the key can then change \
+                 its configuration: {name}"
+            ),
+        )?;
+    } else {
+        confirm(
+            host,
+            "SET-LOCK-CODE",
+            &format!(
+                "This sets the configuration lock code on: {name}\nIf the code is lost, the \
+                 configuration of this key may never be changeable again."
+            ),
+        )?;
+    }
+    let unlock = if current {
+        Some(ask_lock(host, "Current lock code")?)
+    } else {
+        None
+    };
+    // All zero is how the lock is removed (`config-reference§Set Configuration Lock`).
+    let new = if clear {
+        [0; LOCK_LENGTH]
+    } else {
+        let new = ask_lock(host, "New lock code")?;
+        if new == [0; LOCK_LENGTH] {
+            return Err("all zeros removes the lock; use --clear. Nothing was sent".to_owned());
+        }
+        if ask_lock(host, "New lock code again")? != new {
+            return Err("the two new lock codes differ; nothing was sent".to_owned());
+        }
+        new
+    };
+    session(name, host, |before| {
+        if clear && before.locked == Some(false) {
+            return Err("no lock code is set; nothing was written".to_owned());
+        }
+        let request = WriteRequest {
+            set_lock: Some(new),
+            unlock,
+            ..WriteRequest::default()
+        };
+        let mut after = before.clone();
+        after.locked = Some(!clear);
+        Ok((request, after))
+    })
+}
+
+/// Read, let `plan` decide, write once, and read again.
+fn session(
+    name: &str,
+    host: &mut impl Host,
+    plan: impl FnOnce(&DeviceInfo) -> Result<(WriteRequest, DeviceInfo), String>,
+) -> Result<String, String> {
+    let mut transport = host.open_hid(&device::path(name))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    // Only has to differ from another program's nonce, not to be secret.
+    let nonce = u64::try_from(now.as_nanos() & u128::from(u64::MAX)).unwrap_or_default();
+    let (channel, _) = device::open_channel(&mut transport, nonce.to_be_bytes())?;
+    let before = read(&mut transport, channel)?;
+    // `set-device-info`: keys before version 5 refuse this.
+    if before.firmware.is_none_or(|[major, ..]| major < 5) {
+        return Err("configuration needs firmware 5 or later; nothing was written".to_owned());
+    }
+    let (request, expected) = plan(&before)?;
+    if before.locked == Some(true) && request.unlock.is_none() {
+        return Err("the configuration is locked: add --lock-code. Nothing was written".to_owned());
+    }
+    let payload = Zeroizing::new(request.payload().map_err(|error| error.to_string())?);
+    let unknown = "Whether the key took the change is unknown; it is not sent again";
+    device::send(&mut transport, channel, FIDO_WRITE_COMMAND, &payload)
+        .map_err(|error| format!("{error}. {unknown}"))?;
+    // No page says what a success carries, so only the next read tells.
+    let mut answer = ybkit::ctaphid::Answer::new(channel, FIDO_WRITE_COMMAND);
+    device::receive(&mut transport, &mut answer, PACKET_LIMIT)
+        .map_err(|error| format!("{error}. {unknown}"))?;
+    let after = read(&mut transport, channel)
+        .map_err(|error| format!("the change was sent, but reading it back failed: {error}"))?;
+    let took = after.enabled_usb == expected.enabled_usb
+        && after.auto_eject_timeout == expected.auto_eject_timeout
+        && after.challenge_response_timeout == expected.challenge_response_timeout
+        && after.device_flags == expected.device_flags
+        && after.locked == expected.locked;
+    if !took {
+        return Err(
+            "the change was sent once, but the key does not report it: the lock code may be \
+             wrong, or it shows only after the key is unplugged and plugged in again"
+                .to_owned(),
+        );
+    }
+    // A change from one lock code to another reads the same before and after.
+    Ok(
+        if request.set_lock.is_some() && before.locked == expected.locked {
+            "the lock code change was sent; the key reports a lock, but cannot show which code"
+                .to_owned()
+        } else {
+            "the key reports the new configuration; unplug it and plug it in again".to_owned()
+        },
+    )
+}
+
+fn read(device: &mut (impl Read + Write), channel: u32) -> Result<DeviceInfo, String> {
+    device::send(device, channel, FIDO_READ_COMMAND, &[])?;
+    let mut answer = ybkit::ctaphid::Answer::new(channel, FIDO_READ_COMMAND);
+    let data = device::receive(device, &mut answer, PACKET_LIMIT)?;
+    DeviceInfo::parse(&data).map_err(|error| format!("cannot read the device information: {error}"))
+}
+
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod tests;

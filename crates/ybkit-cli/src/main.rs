@@ -7,12 +7,14 @@
 
 mod admin;
 mod cbor;
+mod config;
 mod crypto;
 mod date;
 mod device;
 mod fido;
 mod info;
 mod oath;
+mod oath_accounts;
 mod openpgp;
 mod otp_write;
 mod pcsc;
@@ -43,7 +45,10 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
-        ["readers" | "openpgp" | "piv" | "oath" | "otp" | "fido", ..]
+        [
+            "readers" | "openpgp" | "piv" | "oath" | "otp" | "fido" | "config",
+            ..,
+        ]
         | ["info", "--reader", ..] => admin::run(&args, &mut System).map(|line| line + "\n"),
         _ => run(&args, |path| open_device(path, TIMEOUT)).map(|info| report::render(&info)),
     };

@@ -82,7 +82,7 @@ pub fn cbor(
 }
 
 /// The channel the device gives, and its capability flags.
-fn open_channel(
+pub fn open_channel(
     device: &mut (impl Read + Write),
     nonce: [u8; NONCE_LENGTH],
 ) -> Result<(u32, u8), String> {
@@ -98,7 +98,7 @@ fn open_channel(
 }
 
 /// Write each packet as a `HID` output report: the report number, zero, then the packet.
-fn send(device: &mut impl Write, channel: u32, command: u8, data: &[u8]) -> Result<(), String> {
+pub fn send(device: &mut impl Write, channel: u32, command: u8, data: &[u8]) -> Result<(), String> {
     for packet in ctaphid::packets(channel, command, data).map_err(|e| e.to_string())? {
         let mut report = [0; PACKET_LENGTH + 1];
         report[1..].copy_from_slice(&packet);
@@ -109,7 +109,11 @@ fn send(device: &mut impl Write, channel: u32, command: u8, data: &[u8]) -> Resu
     Ok(())
 }
 
-fn receive(device: &mut impl Read, answer: &mut Answer, limit: usize) -> Result<Vec<u8>, String> {
+pub fn receive(
+    device: &mut impl Read,
+    answer: &mut Answer,
+    limit: usize,
+) -> Result<Vec<u8>, String> {
     for _ in 0..limit {
         // Windows puts the report number first; Linux gives the packet alone.
         let mut report = [0; PACKET_LENGTH + 1];

@@ -12,7 +12,7 @@ use std::io::{Read, Write};
 use zeroize::Zeroizing;
 
 use crate::pcsc::Transmit;
-use crate::{device, fido, info, oath, openpgp, otp_write, piv};
+use crate::{config, device, fido, info, oath, oath_accounts, openpgp, otp_write, piv};
 
 /// The lines of the usage text for these commands.
 pub const USAGE: &str = "  ybkit readers
@@ -56,6 +56,8 @@ pub const USAGE: &str = "  ybkit readers
                                            [--generate-key] [--no-enter] [--new-access-code]
                                                                     (overwrites the slot)
   ybkit otp calculate <1|2> --reader <name> --challenge <hex>
+  ybkit oath accounts add|delete|rename ... --reader <name>
+  ybkit config usb|set-lock-code ... --device <HID path or Windows instance id>
 
 A first FIDO PIN asks for a confirmation word too.
 
@@ -112,6 +114,10 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
             } else {
                 readers.join("\n")
             })
+        }
+        ["config", ..] => config::run(&args[1..], host),
+        ["oath", "accounts", "add" | "delete" | "rename", ..] => {
+            oath_accounts::run(&args[2..], host)
         }
         ["info", "--reader", reader] if !reader.is_empty() => info::device(reader, host),
         ["openpgp", "info", "--reader", reader] if !reader.is_empty() => {

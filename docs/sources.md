@@ -514,6 +514,41 @@ Choices and inferences:
   `getPinToken` when `credMgmt` with `pinUvAuthToken` is not offered; §6.13 points to a prototype document that was
   not read, so that it takes the same sub-commands and bytes as `0x0A` is an inference.
 - **`KDF` count** above 65 011 712 octets, the most `RFC 4880` can code, is refused.
+
+## Configuration and OATH account commands
+
+Read 2026-12-29 for `config` and `oath accounts add|delete|rename`. No `ykman` or other implementation source.
+
+| Source | Sections | Used for |
+|---|---|---|
+| `yubico:config-reference` | §Capabilities, §Configuration Lock, §Device Flags, §Reading Information, §Writing Information | `FIDO` `HID` command `0xc3`, its tags, the lock code, all zero to remove it |
+| `yubico:set-device-info` | the whole page | the lock and unlock examples; firmware 5 |
+| `yubico:ykoath` | §SELECT, §PUT, §DELETE, §LIST | the account commands and status words |
+| `yubico:oath-commands` | §Put, §Rename, §Delete | `period/issuer:account`, the 14-byte padding, `INS` `05` and firmware 5.3.0 |
+| `rfc` `RFC4648` | §3.2, §3.3, §3.5, §6, §10 | Base32 and its vectors (the listed verified errata do not touch §6) |
+| `iana` `uri-schemes` | the `otpauth` record | it is provisional and the record defines no format |
+
+Choices and inferences:
+
+- **Only the `FIDO` write is sent.** The `CCID` write (`0x1c`) still has no `P1` or `P2`, and the `OTP` slot write has no
+  `HID` framing. So a change that leaves neither `U2F` nor `FIDO2` enabled on `USB` is refused.
+- **What the write answers** is not given. Any answer to `0xc3` is taken as received, and the device information is read
+  again to see whether the change took. A wrong lock code is expected to show there or as `CTAPHID_ERROR`. A change
+  from one lock code to another cannot be checked.
+- **Capability bytes** are written high byte first, as the example dumps read. Bits no option names are sent back as
+  read, including `0x0004`, which is "not settable".
+- **No reboot.** Its tag, `0x0c`, is the one also given to enabled NFC. When a change takes effect without it is not
+  given, so the person is told to replug.
+- **NFC applications are not written** (`0x0c` in `config-reference`, `0e` in the `set-device-info` layout).
+- **OATH versions.** The firmware versions the pages name for touch (4.2.4), SHA-512 (4.3.1) and rename (5.3.0) are
+  compared with the version `SELECT` answers; that they are the same number is an inference.
+- **Rename** is not in `ykoath`; the manual's example is inconsistent in its lengths, so the layout is from its table.
+- **HOTP initial counter** is not sent: `ykoath` gives four bytes and no order.
+- **A password-protected application** is unlocked with `VALIDATE` (the "`OATH` password" work) before `PUT`, `DELETE`,
+  `LIST` or rename; a refused password or a wrong proof sends nothing after it.
+- **`--generate`** makes a secret as long as the hash output (`rfc` `RFC6238` §5.1; `RFC4226` §4, R6, asks at least
+  128 bits and recommends 160) and prints it once, after the card takes it, as `otp` `--generate` does.
+- **`otpauth` URIs** are not read: no served document gives the format. Importing one that does would allow it.
 - **Nothing here was run against a key.** Every test uses a fake card or `HID` device.
 
 ## OTP slot writes and challenge-response

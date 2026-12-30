@@ -111,6 +111,20 @@ On a card set to derived (KDF) PINs, the reset code is derived too, with the sal
 `certificates export` prints PEM. In Windows PowerShell 5.1, `>` writes UTF-16, which `certificates import` refuses;
 use `| Set-Content -Encoding ascii <file>`. These have been tested against fake devices only.
 
+## Configuration and OATH accounts
+
+    ybkit config usb --device <path or instance id> [--enable <app>] [--disable <app>] [--lock-code] ...
+    ybkit config set-lock-code --device <path or instance id> [--lock-code] [--clear]
+    ybkit oath accounts add <account> --reader <name> [--issuer <issuer>] ...
+    ybkit oath accounts delete <name> --reader <name>
+    ybkit oath accounts rename <name> <new name> --reader <name>
+
+Each asks for a word before it writes (`add` only with `--force`). Lock codes (32 hexadecimal digits) and Base32 secrets
+are read from standard input; `oath accounts add --generate` makes a secret instead and prints it once. `config usb` will not leave both FIDO applications disabled, since `ybkit` writes
+configuration only through them. When the OATH application has
+a password, the account commands ask for it. `config nfc` and `otpauth://` input are not supported. Tested
+against fake devices only.
+
 ## Develop
 
     cargo fmt --check

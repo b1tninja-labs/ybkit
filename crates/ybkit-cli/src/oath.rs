@@ -125,14 +125,24 @@ pub fn unlocked(
     host: &mut impl Host,
     mut work: impl FnMut(&mut dyn Transmit, u64) -> Result<String, String>,
 ) -> Result<String, String> {
+    unlocked_selected(reader, host, |card, _, now| work(card, now))
+}
+
+/// [`unlocked`], with what `SELECT` said also given to `work`.
+pub fn unlocked_selected(
+    reader: &str,
+    host: &mut impl Host,
+    mut work: impl FnMut(&mut dyn Transmit, &Selected, u64) -> Result<String, String>,
+) -> Result<String, String> {
     let mut locked = false;
     let now = host.now();
     let text = host.with_card(reader, &mut |card| {
-        locked = select(card)?.challenge.is_some();
+        let selected = select(card)?;
+        locked = selected.challenge.is_some();
         if locked {
             Ok(String::new())
         } else {
-            work(card, now)
+            work(card, &selected, now)
         }
     })?;
     if !locked {
@@ -144,7 +154,7 @@ pub fn unlocked(
     host.with_card(reader, &mut |card| {
         let selected = select(card)?;
         validate(card, &selected, &password, mine)?;
-        work(card, now)
+        work(card, &selected, now)
     })
 }
 
