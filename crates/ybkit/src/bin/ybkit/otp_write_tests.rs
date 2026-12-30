@@ -360,3 +360,132 @@ fn calculate_sends_the_challenge_and_prints_the_response() {
     ];
     run(&args, &mut host).unwrap_err();
 }
+
+/// `yubico:ykpersonalize-manual`: the fixed string it gives for `Hello World!`.
+const HELLO: [u8; 12] = [
+    0x8b, 0x08, 0x0f, 0x0f, 0x12, 0x2c, 0x9a, 0x12, 0x15, 0x0f, 0x07, 0x9e,
+];
+
+#[test]
+fn a_static_password_is_written_as_its_scan_codes() {
+    let mut host = written(&["OVERWRITE-SLOT-1", "Hello World!", "Hello World!"]);
+    let args = ["otp", "static", "1", "--reader", "r"];
+    let text = run(&args, &mut host).unwrap();
+    let command = configure(1, [0; 16], [0; 6], &HELLO, [0; 6], [0x04, 0x20, 0x02]);
+    assert_eq!(
+        host.sent(),
+        [SELECT.to_vec(), READ_STATUS.to_vec(), command]
+    );
+    assert!(host.asked_before_opening());
+    assert!(text.contains("TEST IT"), "{text}");
+    let said = host.said.join("\n");
+    assert!(said.contains("inferred: test the slot"), "{said}");
+    assert!(!format!("{text}{said}").contains("Hello"));
+
+    // 38 characters fill the three fields: `a` to `z`, then `A` to `L`.
+    let long = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL";
+    let codes: Vec<u8> = (0x04..=0x1d).chain(0x84..=0x8f).collect();
+    let mut host = written(&["OVERWRITE-SLOT-2", long, long]);
+    let args = ["otp", "static", "2", "--no-enter", "--reader", "r"];
+    run(&args, &mut host).unwrap();
+    let command = configure(
+        3,
+        codes[22..].try_into().unwrap(),
+        codes[16..22].try_into().unwrap(),
+        &codes[..16],
+        [0; 6],
+        [0x04, 0x00, 0x02],
+    );
+    assert_eq!(host.sent()[2], command);
+
+    // ModHex, either case.
+    let mut host = written(&["OVERWRITE-SLOT-1", "cbV", "cbV"]);
+    let args = ["otp", "static", "1", "--layout", "modhex", "--reader", "r"];
+    run(&args, &mut host).unwrap();
+    let command = configure(
+        1,
+        [0; 16],
+        [0; 6],
+        &[0x06, 0x05, 0x99],
+        [0; 6],
+        [4, 0x20, 2],
+    );
+    assert_eq!(host.sent()[2], command);
+}
+
+#[test]
+fn a_generated_static_password_is_drawn_evenly_and_shown_once() {
+    // 248 and up are drawn again, a whole draw of them included.
+    let mut first = vec![255; 64];
+    first[..2].copy_from_slice(&[248, 0]);
+    let mut second = vec![255; 64];
+    second[..3].copy_from_slice(&[1, 61, 62]);
+    let mut host = written(&["OVERWRITE-SLOT-1"]);
+    host.random.extend([first.clone(), second.clone()]);
+    let args = "otp static 1 --generate --length 4 --reader r";
+    let args: Vec<&str> = args.split(' ').collect();
+    let text = run(&args, &mut host).unwrap();
+    let fixed = [0x84, 0x85, 0x26, 0x84];
+    let command = configure(1, [0; 16], [0; 6], &fixed, [0; 6], [4, 0x20, 2]);
+    assert_eq!(host.sent()[2], command);
+    assert_eq!(text.matches("AB9A").count(), 1, "{text}");
+
+    // Without --length, 32; `ModHex` takes every byte.
+    let mut host = written(&["OVERWRITE-SLOT-1"]);
+    host.random.push_back((192..=255).collect());
+    let args = "otp static 1 --generate --layout modhex --reader r";
+    let args: Vec<&str> = args.split(' ').collect();
+    let text = run(&args, &mut host).unwrap();
+    assert!(text.contains(&"cbdefghijklnrtuv".repeat(2)), "{text}");
+    assert_eq!(host.sent()[2][5 + 44], 16);
+
+    // An unconfirmed write keeps what was generated.
+    for last in [None, Some(BEFORE), Some(&[0x69, 0x82][..])] {
+        let answers: Vec<&[u8]> = [OK, BEFORE].into_iter().chain(last).collect();
+        let mut host = Fake::new(&["OVERWRITE-SLOT-1"], &answers);
+        host.random.extend([first.clone(), second.clone()]);
+        let args = "otp static 1 --generate --length 4 --reader r";
+        let args: Vec<&str> = args.split(' ').collect();
+        let error = run(&args, &mut host).unwrap_err();
+        assert!(
+            error.contains("UNCONFIRMED") && error.contains("AB9A"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_static_password_sends_nothing() {
+    let long = "a".repeat(39);
+    let long = long.as_str();
+    for (words, typed) in [
+        ("1 --reader r", &["yes"][..]),
+        ("1 --reader r", &["OVERWRITE-SLOT-2", "Zq9xw", "Zq9xw"]),
+        ("1 --reader r", &["OVERWRITE-SLOT-1", "", ""]),
+        ("1 --reader r", &["OVERWRITE-SLOT-1", long, long]),
+        ("1 --reader r", &["OVERWRITE-SLOT-1", "Zq9xw", "Zq9xW"]),
+        ("1 --reader r", &["OVERWRITE-SLOT-1", "Zq9xw\t", "Zq9xw\t"]),
+        ("1 --reader r", &["OVERWRITE-SLOT-1", "Zq9xé", "Zq9xé"]),
+        (
+            "1 --layout modhex --reader r",
+            &["OVERWRITE-SLOT-1", "Zq9xw", "Zq9xw"],
+        ),
+        ("1 --layout fr --reader r", &["OVERWRITE-SLOT-1"]),
+        ("1 --length 8 --reader r", &["OVERWRITE-SLOT-1"]),
+        ("1 --generate --length 0 --reader r", &["OVERWRITE-SLOT-1"]),
+        ("1 --generate --length 39 --reader r", &["OVERWRITE-SLOT-1"]),
+        ("1 Zq9xw --reader r", &[]),
+        ("1 --touch --reader r", &[]),
+        ("1", &[]),
+    ] {
+        let mut args = vec!["otp", "static"];
+        args.extend(words.split(' '));
+        let mut host = written(typed);
+        let error = run(&args, &mut host).unwrap_err();
+        assert!(
+            !host.opened() && host.sent().is_empty(),
+            "{words} {typed:?}"
+        );
+        assert!(!error.contains("Zq9"), "{error}");
+    }
+}

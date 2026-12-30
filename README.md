@@ -144,8 +144,17 @@ reading what it says: its pacing options are the bits that mean touch and short 
 
 They go over PC/SC only, and Yubico's page says writing a slot over USB CCID is disabled after firmware 5, so a current
 key on USB may refuse. Tested against fake devices only, never against a key. Where `chalresp` keeps its secret and the
-bytes of `delete` are inferred (`docs/sources.md`): check a slot before relying on it. Not built: `static`, since
-no served page says how a password is laid into a slot (`docs/sources.md`).
+bytes of `delete` are inferred (`docs/sources.md`): check a slot before relying on it.
+
+## Static passwords
+
+    ybkit otp static <1|2> --reader <name> [--layout us|modhex] [--generate [--length <1-38>]] [--no-enter]
+
+The slot then types the password on a touch (slot 1 short, slot 2 long). It is read from standard input, twice, or made
+with `--generate` (32 characters unless `--length`), and then printed once. It asks `OVERWRITE-SLOT-n`. The key stores
+key positions, not characters: `us` types right only on a US keyboard layout; `modhex` takes just `cbdefghijklnrtuv`,
+which most Latin layouts put in the same places. **Test the slot in an empty text editor before relying on it**: how the
+password is laid into the slot is partly inferred (`docs/sources.md`), and it has not been tried on a key.
 
 ## OpenPGP keys and certificates
 
@@ -216,10 +225,28 @@ error, since nothing can show that it took. Account names are listed as `delete`
 unprintable characters is listed as `(escaped) ...` and no command acts on it. `oath accounts add --generate` makes a secret instead and prints it once. `config usb` will not leave both FIDO applications disabled, since `ybkit` writes
 configuration only through them. When the OATH application has
 a password, the account commands ask for it. `oath accounts add --uri` reads a whole `otpauth://` URI from standard
-input. `config mode` is not supported. Tested against fake devices only.
+input. Tested against fake devices only.
 
 `config nfc` changes which applications answer over NFC, and also takes `--enable-all` and `--disable-all`. It is written
 over USB. Yubico's pages give two different tags for it; `ybkit` sends `0x0e` (`docs/sources.md`) and reads the key back.
+
+## USB mode of keys before the 5 series
+
+    ybkit config mode u2f|otp+u2f|u2f+ccid|otp+u2f+ccid --device <path or instance id> [--chalresp-timeout <seconds>]
+    ybkit config mode otp+ccid|otp+u2f+ccid --reader <name> [--chalresp-timeout <seconds>]
+
+For firmware 3 and 4; others are refused. It says which interfaces disappear, asks `SWITCH-MODE`, writes once, and
+cannot verify: unplug the key and look. **A mode is offered only if it keeps the way used to set it**, so the same
+command can set another. `otp` and `ccid` alone are never offered. The challenge-response timeout is written too (15 s
+unless given); auto-eject is left off, and touch eject is not offered. The bytes are put together from several of
+Yubico's pages and have not been tried on a key (`docs/sources.md`).
+
+## Security Domain
+
+    ybkit sd info --reader <name>
+
+Reads the key information, card recognition data, CPLC and CA identifiers of the Security Domain (firmware 5.3 and
+later has one). It sends `SELECT` and `GET DATA` only. Nothing writes or resets it.
 
 ## PIV keys and certificates
 

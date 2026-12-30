@@ -2,6 +2,7 @@
 //!
 //! Today: the identifiers each interface uses, management device information and configuration data,
 //! `OATH` commands and responses, `OTP` status and slot configuration,
+//! the Security Domain's `GET DATA`,
 //! Yubico's `PIV` commands and `OpenPGP` additions, the `U2F` `PIN` of the `YubiKey` 4 `FIPS` series, and an
 //! emulated device.
 //! No I/O. Every module names the `primarysource` pages its values were read from; `docs/sources.md` records them.
@@ -16,6 +17,7 @@ pub mod oath;
 pub mod openpgp;
 pub mod otp;
 pub mod piv;
+pub mod securitydomain;
 mod tlv;
 pub mod u2f;
 mod x509;

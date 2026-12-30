@@ -17,7 +17,9 @@ use zeroize::Zeroizing;
 use crate::fido::config::Change;
 use crate::fido::manage::Fingerprints;
 use crate::pcsc::Transmit;
-use crate::{config, device, fido, info, oath, oath_accounts, openpgp, otp_write, piv, piv_manage};
+use crate::{
+    config, device, fido, info, oath, oath_accounts, openpgp, otp_write, piv, piv_manage, sd,
+};
 
 /// The lines of the usage text for these commands.
 pub const USAGE: &str = "  ybkit readers
@@ -30,6 +32,7 @@ pub const USAGE: &str = "  ybkit readers
                                            (an HOTP or touch account only when named in full;
                                             an HOTP code moves the counter on)
   ybkit otp info            --reader <name>
+  ybkit sd info             --reader <name>   (the Security Domain; reads only)
   ybkit fido info           --device <HID path or Windows instance id>
   ybkit openpgp change-pin       --reader <name>
   ybkit openpgp change-admin-pin --reader <name>
@@ -96,6 +99,9 @@ pub const USAGE: &str = "  ybkit readers
   ybkit otp yubiotp  <1|2> --reader <name> --public-id <modhex> [--generate-private-id]
                                            [--generate-key] [--no-enter] [<access code options>]
                                                                     (overwrites the slot)
+  ybkit otp static   <1|2> --reader <name> [--layout us|modhex] [--generate [--length <1-38>]]
+                                           [--no-enter] [<access code options>]
+                                           (password on standard input; overwrites the slot)
   ybkit otp settings <1|2> --reader <name> [--no-enter] [--pacing-10ms] [--pacing-20ms]
           [--use-numeric-keypad] [--fast-trigger] [--invert-led] [--serial-usb-visible]
           [--serial-button-visible] [<access code options>]         (replaces the settings)
@@ -108,6 +114,9 @@ pub const USAGE: &str = "  ybkit readers
   ybkit oath accounts add|delete|rename ... --reader <name>
   ybkit oath accounts add --uri [--touch] [--force] --reader <name>  (otpauth URI on standard input)
   ybkit config usb|set-lock-code ... --device <HID path or Windows instance id>
+  ybkit config mode <mode> (--device <...> | --reader <name>) [--chalresp-timeout <seconds>]
+          (keys before the 5 series; mode: u2f|otp+u2f|u2f+ccid|otp+u2f+ccid with --device,
+           otp+ccid|otp+u2f+ccid with --reader)
 
 A first FIDO PIN asks for a confirmation word too.
 
@@ -206,6 +215,7 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
             let wanted = codes_wanted(words).ok_or_else(usage)?;
             info::oath_code(reader, wanted, host)
         }
+        ["sd", "info", "--reader", reader] if !reader.is_empty() => sd::info(reader, host),
         ["otp", "info", "--reader", reader] if !reader.is_empty() => info::otp(reader, host),
         ["otp", verb, ref words @ ..] if verb != "info" => otp_write::run(verb, words, host),
         ["fido", ref words @ ..] => fido_line(words, host),

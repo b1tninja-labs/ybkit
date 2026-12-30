@@ -1,18 +1,20 @@
-//! `OTP` slots over `CCID`: write one as `HOTP`, challenge-response or Yubico `OTP`, and ask one for
-//! an `HMAC-SHA1` response. The bytes are built by `ybkit::otp::program`.
+//! `OTP` slots over `CCID`: write one as `HOTP`, challenge-response, Yubico `OTP` or a static
+//! password, and ask one for an `HMAC-SHA1` response. The bytes are built by `ybkit::otp::program`.
 //!
 //! A write goes: read the command line, ask for the confirmation words, ask for the secrets, and only
 //! then open the reader, `SELECT`, read the status, write once, and check the sequence number.
 
 use std::fmt::Write as _;
 
-use ybkit::otp::config::{ACCESS_CODE_LENGTH, ConfigSlot, KEY_LENGTH, SlotConfig, UID_LENGTH, crc};
+use ybkit::otp::config::{
+    ACCESS_CODE_LENGTH, ConfigSlot, Fixed, KEY_LENGTH, SlotConfig, UID_LENGTH, crc,
+};
 use ybkit::otp::program::{self, HMAC_KEY_LENGTH, RESPONSE_LENGTH};
 use ybkit::otp::status::{Status, read_status};
 use ybkit::{Command, otp};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::admin::{self, Host, USAGE, apdu, ask, confirm, exchange, select};
+use crate::admin::{self, Host, USAGE, apdu, ask, ask_new, confirm, exchange, select};
 use crate::oath::exchange_secret;
 use crate::pcsc::Transmit;
 
@@ -25,6 +27,7 @@ enum Verb {
     Chalresp,
     Hotp,
     Yubiotp,
+    Static,
     Calculate,
 }
 
@@ -35,6 +38,8 @@ struct Options<'a> {
     public_id: Option<&'a str>,
     challenge: Option<&'a str>,
     digits: Option<&'a str>,
+    layout: Option<&'a str>,
+    length: Option<&'a str>,
     switches: Vec<&'a str>,
 }
 
@@ -45,6 +50,7 @@ impl<'a> Options<'a> {
             Verb::Chalresp => &["--generate", "--touch", "--full-challenge"],
             Verb::Hotp => &["--no-enter"],
             Verb::Yubiotp => &["--generate-private-id", "--generate-key", "--no-enter"],
+            Verb::Static => &["--generate", "--no-enter"],
             Verb::Calculate => &[],
         };
         let mut options = Self::default();
@@ -62,6 +68,8 @@ impl<'a> Options<'a> {
                 ("--public-id", Verb::Yubiotp) => &mut options.public_id,
                 ("--challenge", Verb::Calculate) => &mut options.challenge,
                 ("--digits", Verb::Hotp) => &mut options.digits,
+                ("--layout", Verb::Static) => &mut options.layout,
+                ("--length", Verb::Static) => &mut options.length,
                 _ => return None,
             };
             let given = admin::value(words.first())?;
@@ -89,6 +97,7 @@ pub fn run(verb: &str, words: &[&str], host: &mut impl Host) -> Result<String, S
         "chalresp" => Verb::Chalresp,
         "hotp" => Verb::Hotp,
         "yubiotp" => Verb::Yubiotp,
+        "static" => Verb::Static,
         "calculate" => Verb::Calculate,
         _ => return Err(usage()),
     };
@@ -220,10 +229,117 @@ fn configuration(
             };
             program::yubico_otp(&public_id, *private_id, *key, enter)
         }
+        Verb::Static => {
+            let (password, made) = static_password(options, host)?;
+            if made {
+                generated.push(format!(
+                    "generated password, shown once because --generate was given: {}",
+                    *password.text
+                ));
+            }
+            program::static_password(&password.codes, enter)
+        }
         Verb::Calculate => None,
     };
     let config = config.ok_or("that cannot be written to a slot; nothing was sent")?;
     Ok((config, generated))
+}
+
+/// A static password and the scan codes that type it, both wiped when dropped.
+struct Password {
+    text: Zeroizing<String>,
+    codes: Zeroizing<Vec<u8>>,
+}
+
+/// The length of a generated password when none is given.
+const GENERATED_LENGTH: usize = 32;
+const LETTERS_AND_DIGITS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+const MODHEX_LETTERS: &str = "cbdefghijklnrtuv";
+
+/// The password typed or generated, and whether it was generated. No error repeats it.
+fn static_password(options: &Options, host: &mut impl Host) -> Result<(Password, bool), String> {
+    type Layout = (fn(char) -> Option<u8>, &'static str, &'static str);
+    let (code_of, alphabet, takes): Layout = match options.layout {
+        None | Some("us") => (
+            program::us_scan_code,
+            LETTERS_AND_DIGITS,
+            "printable ASCII characters and spaces",
+        ),
+        Some("modhex") => (
+            program::modhex_scan_code,
+            MODHEX_LETTERS,
+            "ModHex letters (cbdefghijklnrtuv)",
+        ),
+        Some(_) => return Err("--layout is us or modhex; nothing was sent".to_owned()),
+    };
+    let wrong = || {
+        format!(
+            "a static password is 1 to {} {takes}; nothing was sent",
+            program::PASSWORD_LENGTH
+        )
+    };
+    // Room for all of them at once, so that no copy is left behind by growing.
+    let mut codes = Zeroizing::new(Vec::with_capacity(program::PASSWORD_LENGTH));
+    let mut encode = |text: &str| {
+        codes.clear();
+        for c in text.chars() {
+            if codes.len() == program::PASSWORD_LENGTH {
+                return Err(wrong());
+            }
+            codes.push(code_of(c).ok_or_else(wrong)?);
+        }
+        if codes.is_empty() {
+            return Err(wrong());
+        }
+        Ok(())
+    };
+    let generate = options.has("--generate");
+    let text = if generate {
+        let length = match options.length {
+            None => Some(GENERATED_LENGTH),
+            Some(given) => given.parse().ok(),
+        }
+        .filter(|length| (1..=program::PASSWORD_LENGTH).contains(length))
+        .ok_or("--length is 1 to 38; nothing was sent")?;
+        generated_password(alphabet, length, host)?
+    } else {
+        if options.length.is_some() {
+            return Err("--length is for --generate; nothing was sent".to_owned());
+        }
+        ask_new(host, "static password", |typed| {
+            if typed.chars().all(|c| code_of(c).is_some())
+                && (1..=program::PASSWORD_LENGTH).contains(&typed.len())
+            {
+                Ok(())
+            } else {
+                Err(wrong())
+            }
+        })?
+    };
+    encode(&text)?;
+    Ok((Password { text, codes }, generate))
+}
+
+/// `length` characters of `alphabet`, each as likely as any other: a random byte past the last
+/// whole run of the alphabet is drawn again.
+fn generated_password(
+    alphabet: &str,
+    length: usize,
+    host: &mut impl Host,
+) -> Result<Zeroizing<String>, String> {
+    let limit = 256 - 256 % alphabet.len();
+    let mut text = Zeroizing::new(String::with_capacity(length));
+    while text.len() < length {
+        let draw = random::<64>(host)?;
+        for &byte in draw.iter() {
+            if text.len() < length && usize::from(byte) < limit {
+                text.push(char::from(
+                    alphabet.as_bytes()[usize::from(byte) % alphabet.len()],
+                ));
+            }
+        }
+    }
+    Ok(text)
 }
 
 fn access_code(text: &str) -> Result<Zeroizing<[u8; ACCESS_CODE_LENGTH]>, String> {
@@ -245,6 +361,10 @@ fn write(
     let inferred = if verb == Verb::Chalresp {
         " Where this mode keeps its secret is inferred from the OATH-HOTP layout; check the slot \
          with `otp calculate` before relying on it."
+    } else if verb == Verb::Static {
+        " Which fields hold the password is read from Yubico's manual; how many count as fixed, \
+         and that the unused ones type nothing, are inferred: test the slot before relying on it. \
+         Anyone who can touch the key can then have it type the password."
     } else {
         ""
     };
@@ -266,6 +386,9 @@ fn write(
     config.key.zeroize();
     config.uid.zeroize();
     config.access_code.zeroize();
+    // In a static password this is part of the secret, and it has no `zeroize`.
+    config.fixed = Fixed::default();
+    std::hint::black_box(&config.fixed);
     let mut sent = false;
     let done = send_write(reader, &request, host, &mut sent, &|_| Ok(()));
     request.data.zeroize();
@@ -282,6 +405,23 @@ fn write(
     })?;
     let mut lines = vec![format!("OTP slot {number} is written ({done})")];
     lines.extend(generated);
+    if verb == Verb::Static {
+        let (press, layout) = (
+            if number == 1 {
+                "touch briefly"
+            } else {
+                "hold the button"
+            },
+            match options.layout {
+                Some("modhex") => "the ModHex letters, in their usual Latin places",
+                _ => "a US keyboard layout",
+            },
+        );
+        lines.push(format!(
+            "TEST IT before relying on it: {press} for slot {number} in an empty text editor and \
+             compare what is typed, to the last character. It was encoded for {layout}."
+        ));
+    }
     Ok(lines.join("\n"))
 }
 

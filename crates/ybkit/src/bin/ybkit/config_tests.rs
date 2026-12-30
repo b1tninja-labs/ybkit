@@ -521,3 +521,30 @@ fn a_lock_code_is_held_in_a_buffer_that_is_wiped() {
     let code: zeroize::Zeroizing<[u8; 16]> = super::lock_code(OLD).unwrap();
     assert_eq!(code.len(), 16);
 }
+
+#[test]
+fn a_mode_is_one_vendor_command_after_the_firmware_is_read() {
+    for (words, data) in [
+        ("mode u2f", [3, 15, 0, 0]),
+        ("mode otp+u2f", [4, 15, 0, 0]),
+        ("mode u2f+ccid", [5, 15, 0, 0]),
+        ("mode otp+u2f+ccid", [6, 15, 0, 0]),
+    ] {
+        for major in [3, 4] {
+            let mut key = fake(&["SWITCH-MODE"], &[info(0x023f, major, 0, 0)]);
+            let said = go(&format!("{words} --device /dev/fake"), &mut key).unwrap();
+            assert_eq!(after_init(&key), [report(0xc2, &[]), report(0xc0, &data)]);
+            assert!(said.contains("NOT verified"), "{said}");
+        }
+    }
+}
+
+#[test]
+fn a_mode_is_not_sent_to_the_5_series_or_a_key_of_unknown_firmware() {
+    for answer in [usual(0x023f), info(0x023f, 2, 0, 0), vec![0]] {
+        let mut key = fake(&["SWITCH-MODE"], &[answer]);
+        let error = go("mode u2f --device /dev/fake", &mut key).unwrap_err();
+        assert!(error.contains("nothing was written"), "{error}");
+        only_read(&key);
+    }
+}

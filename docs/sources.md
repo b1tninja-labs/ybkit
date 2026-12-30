@@ -576,7 +576,7 @@ Inferred, stated by no page read:
 Choices: every write sets `EXTFLAG_SERIAL_API_VISIBLE` alone among the extended flags; `CFGFLAG_HMAC_LT64` is set unless
 `--full-challenge`; `CR` is appended unless `--no-enter`.
 
-Not built here: `static` (see "NFC applications, the U2F PIN and static passwords") and `HID` reports. The rest is in
+Not built here: `static` (built later, "Static passwords, mode switching and the Security Domain") and `HID` reports. The rest is in
 "Slot, OATH URI and OpenPGP retry commands" below. Nothing here was run against a key.
 
 ## Slot, OATH URI and OpenPGP retry commands
@@ -623,7 +623,7 @@ An unknown `otpauth` parameter is refused.
 
 Left out, because a wrong byte could lock someone out:
 
-- **`config mode`** (keys before the 5 series). `u2f-set-legacy-config` gives `00 40 00 00` and four bytes but names
+- **`config mode`** (keys before the 5 series; built later, below). `u2f-set-legacy-config` gives `00 40 00 00` and four bytes but names
   neither the application nor the `CTAPHID` command that carries it, and `40` is also the `Echo` inner command. `ykdef`
   gives slot `11` and `device_config_st`, but no page shows that `APDU`. The page numbers the eject bytes wrongly and
   the two differ on the unit of the eject time.
@@ -768,11 +768,54 @@ Choices: a `U2F` `PIN` is printable `ASCII` here (the page allows any bytes); 6 
 `CHANGE-U2F-PIN` is asked first; the message is sent once. No check of the model is made: the page says other keys
 answer `6D00`.
 
-**`otp static` is not built.** `otp-static-password` says a password is stored as `HID` usage `ID`s, at most 38 of them,
+**`otp static` was not built then** (it is built below). `otp-static-password` says a password is stored as `HID` usage `ID`s, at most 38 of them,
 and `otp-scan-code-map` gives the codes of the `US` characters it lists (`0x80` for shift). Neither it, `ykdef` nor
 `otp-configure-slot` says which of `fixed`, `uid` and `key` hold them, what `fixedSize` is then, or which ticket and
 configuration flags make the key type those bytes as they are and not as `ModHex` of a ticket. That 16, 6 and 16 add up
 to 38 is suggestive only. A wrong guess overwrites the slot and types something other than the password.
+
+## Static passwords, mode switching and the Security Domain
+
+Read 2026-12-29, the Yubico pages from the newly served `yubico` collection. Nothing was run against a key.
+
+| Source | Used for |
+|---|---|
+| `yubico:ykpersonalize-manual` (`cc66bb26a57b`) | scan-code mode (`short-ticket` without `static-ticket`, `fixed`, `uid`, `key`), its `Hello World!` example, `-m` modes, the eject time in seconds |
+| `yubico:ykdef` (`c0ca58a5c187`) | `config_st`, `SHIFT_FLAG`, `SLOT_DEVICE_CONFIG`, `device_config_st`, `MODE_*`, the eject flag "mode 1 only", the eject time in tens of seconds, `DEFAULT_CHAL_TIMEOUT` |
+| `yubico:otp-scan-code-map` (`7725fac1fcdd`), `otp-static-password` | `ModHex` codes; 38 characters |
+| `usb:hid-usage-tables-17` §10 (`65e85bd8cb14`) | the `US` usage `ID`s |
+| `usb:device-class-definition-hid-111` §8.3 (`206272dacaf0`) | an array code of `00` while no key of the array is down |
+| `yubico:u2f-set-legacy-config` (`d9cefac85288`), `yubikit-management` | the four bytes; `CTAP_YUBIKEY_DEVICE_CONFIG = 64`, `SLOT_DEVICE_CONFIG = 17` |
+| `yubico:scp-specifics` (`cf578b7fd1ee`) | the Security Domain `AID`, `GET DATA` `INS` `CA` and `9F7F`, `CPLC`, version `FF` |
+| `yubico:yubikit-securitydomain` (`b2715cf82b19`), `yubikit-scp` (`92c81bca23d7`) | tags `E0`, `66`, `FF33`, `FF34`; key types and identifiers |
+| `globalplatform:gp-card-2.3.1` §11.3.2, §11.3.3.1.1 | `GET DATA` with the tag in `P1` `P2` and `Le` `00`; the key information template |
+
+`otp static`, inferred:
+
+- **The number of fixed bytes** is the password's length up to 16 and 16 beyond. No page gives it for this mode.
+- **Unused bytes are zero and are taken to type nothing** (HID §8.3; the usage tables' entry for `00` did not survive
+  text extraction). Either way of reading the fixed size then gives the same output.
+- **`append-cr` is taken to apply in scan-code mode,** and Enter is sent unless `--no-enter`.
+
+`config mode`, inferred:
+
+- **Over `CCID`** `00 01 11 00 04` and the record, to the `OTP` application: put together from `otp-commands`, `ykdef`
+  and the `APDU` of the sibling slot `12`.
+- **Over `FIDO` `HID`** the command `C0` (vendor `40`) with the record as its whole payload. `u2f-set-legacy-config`
+  writes it as `00 40 00 00`, read like `set-device-info`'s `00 C3` above.
+- **The `OTP` application's `CCID` status gives the firmware**; over `HID` the device information must report 3 or 4,
+  so a key that does not answer that read is refused.
+
+Choices: a mode must keep the route used (`U2F` for `--device`; `OTP` and `CCID` for `--reader`). `ccid` alone is
+left out because nothing read says the `OTP` application still answers over the smart card with the `OTP` interface
+off, and `ykpersonalize-manual` names another tool for that state. The eject flag belongs to that mode by `ykdef`, so it
+is not offered; the eject time is sent as zero since the two units differ. The timeout is sent as 15 unless given.
+The write is not verified.
+
+`sd info`: each object is asked for in turn and a refused one is reported by its status word. A key information
+answer that is not the basic structure of §11.3.3.1.1 is shown as hexadecimal; the other objects always are. `61xx` is
+followed with `GET RESPONSE` as `info` does. The certificate store (`BF21`) is not read: no page gives the data that
+names the key. **Not built:** any Security Domain write or reset, whose encodings are in no page read.
 
 ## Reading log
 
@@ -846,3 +889,4 @@ Choices and inferences:
 - **Yubico's firmware version is not shown** for this applet: no page read gives the command.
 - **Nothing here was run against a key,** and no export from a real card has been given to `gpg`. The RSA, `P-256`,
   `P-384` and `Ed25519` export bytes are those `gpgkit` records that `GnuPG` 2.4.9 accepted from stand-in keys.
+| 2026-12-29 | the sections of "Static passwords, mode switching and the Security Domain" | `otp static`, `config mode` and `sd info` built over fake devices, with inferences |

@@ -24,6 +24,8 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::admin::{Host, apdu, ask, confirm, exchange, select, value};
 use crate::{device, info};
 
+mod mode;
+
 /// Packets of other channels to pass over before giving up.
 const PACKET_LIMIT: usize = 256;
 /// The names `--enable` and `--disable` take. `CCID` is "not settable".
@@ -47,6 +49,8 @@ const USAGE: &str = "usage:
                    [--disable-all] [--lock-code]
   ybkit config set-lock-code --device <...> [--lock-code] [--clear]
 Applications: otp u2f openpgp piv oath fido2.
+  ybkit config mode <mode> (--device <...> | --reader <name>) [--chalresp-timeout <seconds>]
+                   (keys before the 5 series)
 --lock-code asks for the current lock code (twice to change it; that change cannot be verified). Lock codes are 32 hexadecimal digits on standard input.";
 
 /// What the command line asks of `config usb` or `config nfc`.
@@ -150,6 +154,7 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
         ["usb", rest @ ..] => applications(&parse(rest, false)?, host),
         ["nfc", rest @ ..] => applications(&parse(rest, true)?, host),
         ["set-lock-code", rest @ ..] => set_lock_code(rest, host),
+        ["mode", rest @ ..] => mode::run(rest, host),
         _ => Err(USAGE.to_owned()),
     }
 }

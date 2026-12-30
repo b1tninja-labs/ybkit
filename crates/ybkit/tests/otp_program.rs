@@ -2,7 +2,10 @@
 //! invented for these tests.
 
 use ybkit::otp::config::ConfigSlot;
-use ybkit::otp::program::{calculate, challenge_response, hotp, modhex_decode, yubico_otp};
+use ybkit::otp::program::{
+    calculate, challenge_response, hotp, modhex_decode, modhex_scan_code, static_password,
+    us_scan_code, yubico_otp,
+};
 
 /// The 50 bytes before the `CRC`: fixed, `uid`, key, access code, length and three flag bytes, two
 /// reserved.
@@ -130,4 +133,68 @@ fn commands_on_a_slot_that_is_there() {
     assert_eq!((ndef.p1, ndef.data.len()), (9, 62));
     assert_eq!(ndef.data[..5], [2, 0x55, 4, b'a', 0]);
     assert!(slot::ndef(ConfigSlot::One, "a").is_none());
+}
+
+#[test]
+fn the_manual_s_scan_code_example_is_reproduced() {
+    // `yubico:ykpersonalize-manual`, "scan-code mode".
+    let codes: Vec<u8> = "Hello World!"
+        .chars()
+        .map(|c| us_scan_code(c).unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            0x8b, 0x08, 0x0f, 0x0f, 0x12, 0x2c, 0x9a, 0x12, 0x15, 0x0f, 0x07, 0x9e
+        ]
+    );
+}
+
+#[test]
+fn every_printable_ascii_character_has_its_own_us_code() {
+    let mut codes: Vec<u8> = (' '..='~').map(|c| us_scan_code(c).unwrap()).collect();
+    codes.sort_unstable();
+    codes.dedup();
+    assert_eq!(codes.len(), 95);
+    assert!(!codes.contains(&0) && !codes.contains(&0x32) && !codes.contains(&0xb2));
+    for c in ['\0', '\t', '\n', '\u{7f}', 'é', '\u{161}'] {
+        assert_eq!(us_scan_code(c), None, "{c:?}");
+    }
+    // The pairs, unshifted then shifted, keys 1E to 27 and 2D to 38.
+    let pairs = "1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\"`~,<.>/?";
+    let keys = (0x1e..=0x27).chain(0x2d..=0x31).chain(0x33..=0x38);
+    let expected: Vec<u8> = keys.flat_map(|key| [key, key | 0x80]).collect();
+    let found: Vec<u8> = pairs.chars().map(|c| us_scan_code(c).unwrap()).collect();
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn modhex_scan_codes_are_those_of_the_default_scan_map() {
+    // `yubico:otp-scan-code-map`, the first 32 bytes.
+    let letters = "cbdefghijklnrtuvCBDEFGHIJKLNRTUV";
+    let codes: Vec<u8> = letters
+        .chars()
+        .map(|c| modhex_scan_code(c).unwrap())
+        .collect();
+    let lower = [6, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 17, 21, 23, 24, 25];
+    let upper = lower.map(|code| code | 0x80);
+    assert_eq!(codes, [lower, upper].concat());
+    assert_eq!(modhex_scan_code('a'), None);
+    assert_eq!(modhex_scan_code('1'), None);
+}
+
+#[test]
+fn a_static_password_has_1_to_38_codes_and_no_zero() {
+    assert!(static_password(&[], true).is_none());
+    assert!(static_password(&[4; 39], true).is_none());
+    assert!(static_password(&[4, 0, 4], true).is_none());
+    for length in [1, 16, 17, 22, 23, 38] {
+        let codes: Vec<u8> = (1..=length).collect();
+        let bytes = body(&static_password(&codes, false).unwrap());
+        let mut whole = codes.clone();
+        whole.resize(38, 0);
+        assert_eq!(bytes[..38], whole, "{length}");
+        assert_eq!(bytes[44], length.min(16), "{length}");
+        assert_eq!(bytes[45..48], [0x04, 0x00, 0x02], "{length}");
+    }
 }

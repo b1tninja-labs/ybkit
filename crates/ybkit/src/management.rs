@@ -4,7 +4,10 @@
 //! slot numbers against `yubico:ykdef`; the applet identifier is from the example in
 //! `yubico:bio-mpe`.
 
+use crate::Command;
 use crate::codes::codes;
+use crate::otp::Slot;
+use crate::otp::status::API_REQUEST_INS;
 
 pub mod read;
 pub mod write;
@@ -23,8 +26,94 @@ pub const OTP_WRITE_SLOT: u8 = 0x15;
 pub const FIDO_READ_COMMAND: u8 = 0xc2;
 /// `FIDO` `HID` command that writes device configuration.
 pub const FIDO_WRITE_COMMAND: u8 = 0xc3;
+/// `FIDO` `HID` command that sets the `USB` mode of a key before the 5 series: vendor command `40`
+/// (`yubico:yubikit-management`, `CTAP_YUBIKEY_DEVICE_CONFIG = 64`) with the initialization bit.
+/// **That its payload is the four bytes of [`Mode::record`] is inferred.**
+pub const FIDO_MODE_COMMAND: u8 = 0xc0;
 /// Length of the configuration lock.
 pub const LOCK_LENGTH: usize = 16;
+
+/// The `USB` interfaces of a key before the 5 series (`ykdef`'s `MODE_*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// `OTP` only.
+    Otp = 0x00,
+    /// `CCID` only.
+    Ccid = 0x01,
+    /// `OTP` and `CCID`.
+    OtpCcid = 0x02,
+    /// `U2F` only.
+    U2f = 0x03,
+    /// `OTP` and `U2F`.
+    OtpU2f = 0x04,
+    /// `U2F` and `CCID`.
+    U2fCcid = 0x05,
+    /// `OTP`, `U2F` and `CCID`.
+    OtpU2fCcid = 0x06,
+}
+
+impl Mode {
+    /// Every mode, in the order of its number.
+    pub const ALL: [Self; 7] = [
+        Self::Otp,
+        Self::Ccid,
+        Self::OtpCcid,
+        Self::U2f,
+        Self::OtpU2f,
+        Self::U2fCcid,
+        Self::OtpU2fCcid,
+    ];
+
+    /// Whether the mode has the `OTP` keyboard interface.
+    #[must_use]
+    pub const fn otp(self) -> bool {
+        matches!(
+            self,
+            Self::Otp | Self::OtpCcid | Self::OtpU2f | Self::OtpU2fCcid
+        )
+    }
+
+    /// Whether the mode has the `U2F` interface.
+    #[must_use]
+    pub const fn u2f(self) -> bool {
+        matches!(
+            self,
+            Self::U2f | Self::OtpU2f | Self::U2fCcid | Self::OtpU2fCcid
+        )
+    }
+
+    /// Whether the mode has the smart-card interface.
+    #[must_use]
+    pub const fn ccid(self) -> bool {
+        matches!(
+            self,
+            Self::Ccid | Self::OtpCcid | Self::U2fCcid | Self::OtpU2fCcid
+        )
+    }
+
+    /// `ykdef`'s `device_config_st`: the mode, the challenge-response timeout in seconds and the
+    /// auto-eject time, low byte first. The eject flag is not set and the eject time is zero, which
+    /// turns it off: `ykdef` counts that time in tens of seconds, `yubico:ykpersonalize-manual` in
+    /// seconds, so no other value is sent.
+    #[must_use]
+    pub const fn record(self, challenge_response_timeout: u8) -> [u8; 4] {
+        [self as u8, challenge_response_timeout, 0, 0]
+    }
+
+    /// The `CCID` command for the `OTP` application that sets this mode: `00 01`, `P1` the slot
+    /// `SLOT_DEVICE_CONFIG`, and [`Mode::record`]. **Composed from `yubico:otp-commands` and `ykdef`;
+    /// no page shows it whole.**
+    #[must_use]
+    pub fn command(self, challenge_response_timeout: u8) -> Command {
+        Command {
+            cla: 0x00,
+            ins: API_REQUEST_INS,
+            p1: Slot::DeviceConfig.code(),
+            p2: 0x00,
+            data: self.record(challenge_response_timeout).to_vec(),
+        }
+    }
+}
 
 codes! {
     /// Tags of the device-information response (`config-reference§Reading Information`, and for `0x0f`

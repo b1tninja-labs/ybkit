@@ -23,6 +23,7 @@ mod pcsc;
 mod piv;
 mod piv_manage;
 mod report;
+mod sd;
 
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::process::ExitCode;
@@ -49,7 +50,7 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
         [
-            "readers" | "openpgp" | "piv" | "oath" | "otp" | "fido" | "config",
+            "readers" | "openpgp" | "piv" | "oath" | "otp" | "sd" | "fido" | "config",
             ..,
         ]
         | ["info", "--reader", ..] => admin::run(&args, &mut System).map(|line| line + "\n"),

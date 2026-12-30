@@ -1,4 +1,4 @@
-//! Slot configurations for three modes, and the challenge-response request.
+//! Slot configurations for four modes, and the challenge-response request.
 //!
 //! The structure and the flag bits are `yubico:ykdef` (`config_st`, `TKTFLAG_*`, `CFGFLAG_*`,
 //! `EXTFLAG_*`, `SLOT_CHAL_HMAC1`/`2`, `MODHEX_MAP`); each constructor says what of it is inferred.
@@ -6,7 +6,9 @@
 //! and sets no other extended flag, so none can be updated in place. No access code is set.
 
 use super::Slot;
-use super::config::{ConfigSlot, ExtFlag, Fixed, KEY_LENGTH, SlotConfig, TicketFlag, UID_LENGTH};
+use super::config::{
+    ConfigSlot, ExtFlag, FIXED_LENGTH, Fixed, KEY_LENGTH, SlotConfig, TicketFlag, UID_LENGTH,
+};
 use crate::Command;
 
 /// The longest secret of `HOTP` and challenge-response (`ykdef`'s `KEY_SIZE_OATH`).
@@ -16,6 +18,13 @@ pub const RESPONSE_LENGTH: usize = 20;
 /// The longest challenge (`ykdef`'s `SHA1_MAX_BLOCK_SIZE`).
 pub const CHALLENGE_LENGTH: usize = 64;
 
+/// The longest static password: `fixed`, `uid` and `key` together (16 + 6 + 16).
+pub const PASSWORD_LENGTH: usize = FIXED_LENGTH + UID_LENGTH + KEY_LENGTH;
+
+/// `CFGFLAG_SHORT_TICKET`.
+const SHORT_TICKET: u8 = 0x02;
+/// `ykdef`'s `SHIFT_FLAG`.
+const SHIFT: u8 = 0x80;
 /// The ticket bit of both `OATH-HOTP` and challenge-response.
 const OATH_HOTP_OR_CHALLENGE: u8 = 0x40;
 /// `CFGFLAG_OATH_HOTP8`.
@@ -115,6 +124,85 @@ pub fn modhex_decode(text: &str) -> Option<Vec<u8>> {
         .chunks(2)
         .map(|pair| u8::try_from(pair[0] * 16 + pair[1]).ok())
         .collect()
+}
+
+/// The scan code that types `c` on a keyboard set to the `US` layout: the usage `ID` of the
+/// Keyboard page (`usb:hid-usage-tables-17§10`), with `ykdef`'s `SHIFT_FLAG` for a shifted key.
+/// `None` for anything but a space or a printable `ASCII` character.
+#[must_use]
+pub fn us_scan_code(c: char) -> Option<u8> {
+    // Keys 2D to 38 but 32, which no US keyboard has: unshifted, then shifted.
+    const MARKS: [(char, char, u8); 11] = [
+        ('-', '_', 0x2d),
+        ('=', '+', 0x2e),
+        ('[', '{', 0x2f),
+        (']', '}', 0x30),
+        ('\\', '|', 0x31),
+        (';', ':', 0x33),
+        ('\'', '"', 0x34),
+        ('`', '~', 0x35),
+        (',', '<', 0x36),
+        ('.', '>', 0x37),
+        ('/', '?', 0x38),
+    ];
+    // Keys 1E to 27: the digit row.
+    const DIGITS: &str = "1234567890";
+    const SHIFTED_DIGITS: &str = "!@#$%^&*()";
+    let at = |row: &str| row.find(c).and_then(|at| u8::try_from(at).ok());
+    match c {
+        'a'..='z' => Some(0x04 + (u8::try_from(c).ok()? - b'a')),
+        'A'..='Z' => Some(SHIFT | (0x04 + (u8::try_from(c).ok()? - b'A'))),
+        ' ' => Some(0x2c),
+        _ => at(DIGITS)
+            .map(|at| 0x1e + at)
+            .or_else(|| at(SHIFTED_DIGITS).map(|at| SHIFT | (0x1e + at)))
+            .or_else(|| {
+                MARKS.iter().find_map(|&(plain, shifted, code)| {
+                    (c == plain)
+                        .then_some(code)
+                        .or_else(|| (c == shifted).then_some(SHIFT | code))
+                })
+            }),
+    }
+}
+
+/// [`us_scan_code`] for the sixteen `ModHex` letters only, in either case; `yubico:ykpersonalize-manual`
+/// says they were chosen for being in the same place on most keyboard layouts.
+#[must_use]
+pub fn modhex_scan_code(c: char) -> Option<u8> {
+    MODHEX
+        .contains(c.to_ascii_lowercase())
+        .then(|| us_scan_code(c))
+        .flatten()
+}
+
+/// A static password, typed as the raw scan codes given: `CFGFLAG_SHORT_TICKET` without
+/// `CFGFLAG_STATIC_TICKET`, the codes in `fixed`, `uid` and `key` in turn
+/// (`yubico:ykpersonalize-manual`, "scan-code mode"). `None` unless there are 1 to
+/// [`PASSWORD_LENGTH`] codes and none is zero.
+///
+/// **Two things are inferred.** The number of fixed bytes is the password's length up to 16, and 16
+/// beyond; no page says what it is in this mode. The rest of the three fields is zero, taken to type
+/// nothing: an array code of zero is no key (`usb:device-class-definition-hid-111§8.3`). With that,
+/// the output is the same whether the key sends the fixed part by its size or all 16 bytes of it.
+#[must_use]
+pub fn static_password(codes: &[u8], append_enter: bool) -> Option<SlotConfig> {
+    if codes.is_empty() || codes.len() > PASSWORD_LENGTH || codes.contains(&0) {
+        return None;
+    }
+    let mut whole = [0; PASSWORD_LENGTH];
+    whole[..codes.len()].copy_from_slice(codes);
+    let (fixed, rest) = whole.split_at(FIXED_LENGTH);
+    let (uid, key) = rest.split_at(UID_LENGTH);
+    Some(SlotConfig {
+        fixed: Fixed::new(&fixed[..codes.len().min(FIXED_LENGTH)])?,
+        uid: uid.try_into().ok()?,
+        key: key.try_into().ok()?,
+        ext_flags: ExtFlag::SerialApiVisible.code(),
+        ticket_flags: enter(append_enter),
+        config_flags: SHORT_TICKET,
+        ..SlotConfig::default()
+    })
 }
 
 /// The `CCID` request for the `HMAC-SHA1` of `challenge` under a slot's secret; it writes nothing.

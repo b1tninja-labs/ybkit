@@ -28,7 +28,7 @@ const DEFAULT_PERIOD: u64 = 30;
 const PIV_MORE: [u8; 4] = [0x00, 0xc0, 0x00, 0x00];
 
 /// Send one command and, while the answer is `61xx`, `more`.
-fn fetch(
+pub fn fetch(
     card: &mut dyn Transmit,
     command: &[u8],
     more: &[u8],

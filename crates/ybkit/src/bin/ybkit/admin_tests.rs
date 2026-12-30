@@ -735,3 +735,6 @@ fn a_command_is_built_in_one_buffer() {
     // Grown byte by byte it would have left copies of the data behind.
     assert_eq!(bytes.capacity(), 14);
 }
+
+#[path = "mode_sd_tests.rs"]
+mod mode_sd;

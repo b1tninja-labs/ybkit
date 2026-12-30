@@ -47,7 +47,7 @@ A row that names two needs has both.
 | `config usb --lock-code`, `config set-lock-code` (`--clear`) | `config usb --lock-code`, `config set-lock-code` | done | codes from standard input; `--generate` is not built |
 | `config nfc --enable`, `--disable`, `--enable-all`, `--disable-all` (`--lock-code`) | `config nfc --device` | done | firmware 5, over `FIDO` `HID` only; the write tag `0e` is inferred, since the pages disagree (`docs/sources.md`); unplug the key afterwards |
 | `config nfc --restrict` | | needs a specification | no served page says what it writes |
-| `config mode` | | needs a specification | keys before the 5 series; no page gives a whole `APDU` (`docs/sources.md`) |
+| `config mode` | `config mode <mode> --device\|--reader` | done | firmware 3 and 4; only modes that keep the way used (`--device`: `u2f`, `otp+u2f`, `u2f+ccid`, all; `--reader`: `otp+ccid`, all), so no `otp` or `ccid` alone; `--chalresp-timeout`; no touch eject or eject time; the bytes are inferred (`docs/sources.md`) |
 | `config reset` | `config reset --reader` | done | Bio Multi-protocol only, over `CCID`; erases `FIDO` and `PIV`; asks `ERASE-YUBIKEY`; reads the device information first and refuses any key not identified as that edition |
 
 ## FIDO
@@ -119,7 +119,7 @@ Over `CCID` only: no served page gives the `HID` report framing. `yubico:otp-con
 |---|---|---|---|
 | `otp info` | `otp info --reader` | done | which byte carries the slot bits is read from an example |
 | `otp yubiotp` | `otp yubiotp <slot> --reader` | done | public identity as `ModHex` (nibble order inferred); `--generate-private-id`, `--generate-key`; no serial-number identity, no upload |
-| `otp static` | | needs a specification | the pages give the `US` scan codes, but not which fields hold them or which flags make the key type them (`docs/sources.md`) |
+| `otp static` | `otp static <slot> --reader` | done | 38 characters; `--layout us` (default) or `modhex` only; `--generate`, `--length`, `--no-enter`; the fixed size and the zero padding are inferred: test the slot |
 | `otp chalresp` | `otp chalresp <slot> --reader` | done | hexadecimal secret or `--generate`, `--touch`; where the secret goes is inferred; no `--totp` input |
 | `otp hotp` | `otp hotp <slot> --reader` | done | hexadecimal secret (no Base32), 20 bytes at most, `--digits`, `--no-enter`; counter starts at zero (inferred), no `--counter`, token identifier or `--identifier` |
 | `otp calculate` | `otp calculate <slot> --reader` | done | a hexadecimal challenge, sent unpadded; the `APDU` is inferred; no `--totp`, `--digits` |
@@ -155,11 +155,14 @@ inferred bytes are listed in `docs/sources.md`, "PIV management from the command
 
 ## YubiHSM Auth and Security Domain
 
+`sd info --reader` reads the Security Domain with `GET DATA` only, with no secure channel. Nothing else of `sd` is built.
+
 | `ykman` | `ybkit` | Status |
 |---|---|---|
 | `hsmauth info`, `reset`, `access change-management-password` | | needs a specification |
 | `hsmauth credentials list`, `generate`, `import`, `export`, `symmetric`, `derive`, `change-password`, `delete` | | needs a specification |
-| `sd info`, `reset`, `sd keys generate`, `import`, `export`, `delete`, `set-allowlist` | | needs a specification |
+| `sd info` | done |
+| `sd reset`, `sd keys generate`, `import`, `export`, `delete`, `set-allowlist` | needs a specification |
 
 ## Transports ybkit lacks
 
