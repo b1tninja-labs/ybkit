@@ -47,7 +47,7 @@ A row that names two needs has both.
 | `config usb --lock-code`, `config set-lock-code` (`--clear`) | `config usb --lock-code`, `config set-lock-code` | done | codes from standard input; `--generate` is not built |
 | `config nfc --enable`, `--disable`, `--restrict` | | needs a specification | the pages disagree on the NFC write tag (`docs/sources.md`) |
 | `config mode` | | needs a specification | keys before the 5 series |
-| `config reset` | `config reset --reader` | done | Bio Multi-protocol only, over `CCID`; erases `FIDO` and `PIV`; asks `ERASE-YUBIKEY`; the key's model is not checked first |
+| `config reset` | `config reset --reader` | done | Bio Multi-protocol only, over `CCID`; erases `FIDO` and `PIV`; asks `ERASE-YUBIKEY`; reads the device information first and refuses any key not identified as that edition |
 
 ## FIDO
 

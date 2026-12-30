@@ -14,13 +14,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ybkit::management::read::{CapabilityBytes, DeviceInfo};
 use ybkit::management::write::WriteRequest;
 use ybkit::management::{
-    AID, Capability, DeviceFlag, FIDO_READ_COMMAND, FIDO_WRITE_COMMAND, LOCK_LENGTH,
+    AID, Capability, DeviceFlag, FIDO_READ_COMMAND, FIDO_WRITE_COMMAND, FormFactor, LOCK_LENGTH,
+    form_factor,
 };
 
 use zeroize::Zeroizing;
 
 use crate::admin::{Host, apdu, ask, confirm, exchange, select};
-use crate::device;
+use crate::{device, info};
 
 /// Packets of other channels to pass over before giving up.
 const PACKET_LIMIT: usize = 256;
@@ -63,9 +64,37 @@ struct Usb<'a> {
     lock_code: bool,
 }
 
+/// Refuse a key that is not identified as a `YubiKey` Bio Multi-protocol Edition. No page gives a
+/// field that names the edition, so two must agree: the form factor is a Bio body
+/// (`yubico:config-reference§Form Factor`), and `PIV` and `FIDO2` are both among the applications
+/// supported over `USB` (`yubico:bio-mpe§Shared PIN, no PUK`). A field that is absent, or
+/// capabilities in another width than two bytes, identify nothing.
+fn require_bio_multi_protocol(info: &DeviceInfo) -> Result<(), String> {
+    let bio = info
+        .form_factor
+        .and_then(form_factor)
+        .is_some_and(|(body, _)| matches!(body, FormFactor::BioUsbA | FormFactor::BioUsbC));
+    let needed = Capability::Piv.bit() | Capability::Ctap2.bit();
+    let both = matches!(
+        info.supported_usb,
+        Some(CapabilityBytes::Two(pair)) if u16::from_be_bytes(pair) & needed == needed
+    );
+    if bio && both {
+        Ok(())
+    } else {
+        Err(
+            "this key does not identify itself as a Bio Multi-protocol Edition (a Bio form factor \
+             with PIV and FIDO2 supported over USB); the reset was not sent. `ybkit info --reader` \
+             shows what it reports"
+                .to_owned(),
+        )
+    }
+}
+
 /// `config reset`, the device-wide reset of the `YubiKey` Bio Multi-protocol Edition: `SELECT` of
 /// the management application, then `INS 1F` (`yubico:bio-mpe§DeviceReset APDUs`). It resets `FIDO`
-/// and `PIV` together.
+/// and `PIV` together. The device information is read first, as `info` reads it, and the reset is
+/// sent only to a key [`require_bio_multi_protocol`] accepts.
 pub fn reset(reader: &str, host: &mut impl Host) -> Result<String, String> {
     confirm(
         host,
@@ -73,8 +102,8 @@ pub fn reset(reader: &str, host: &mut impl Host) -> Result<String, String> {
         &format!(
             "This ERASES EVERYTHING in FIDO and PIV on: {reader}\nEvery FIDO credential, the PIN, \
              the fingerprints, and every PIV key and certificate. It cannot be undone. Yubico \
-             describes it for the Bio Multi-protocol Edition only; on another key, what it does is \
-             not documented."
+             describes it for the Bio Multi-protocol Edition only; the key is asked what it is, \
+             and any other is refused."
         ),
     )?;
     let open = apdu(
@@ -98,6 +127,9 @@ pub fn reset(reader: &str, host: &mut impl Host) -> Result<String, String> {
         false,
     )?;
     host.with_card(reader, &mut |card| {
+        info::read(card)
+            .map_err(|error| format!("{error}. The reset was not sent"))
+            .and_then(|found| require_bio_multi_protocol(&found))?;
         select(card, &open, "management")?;
         match exchange(card, &request, "device reset")?.1 {
             0x9000 => Ok("the key is reset".to_owned()),

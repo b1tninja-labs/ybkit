@@ -663,6 +663,9 @@ Read 2026-12-29 for `crates/ybkit-cli`. No `ykman` or other implementation sourc
 | the same | §6.11, §6.11.1, §6.11.2, §6.11.4 | `authenticatorConfig` `0x0D`: subcommands, `32×0xff ‖ 0x0d ‖ subCommand ‖ subCommandParams`, the minimum length rules |
 | the same | §6.12, §6.13, §7.1, §7.2.3, §7.2.4, §8.2 | the prototypes, enterprise attestation after a reset, `alwaysUv` and `U2F`, status codes |
 | `yubico:bio-mpe` (`283e1bb1f7e2`) | §DeviceReset APDUs, §OpenSC example | `SELECT` of the management application, then `00 1F 00 00` |
+| the same | §Shared PIN, no PUK, §Resetting a YubiKey Bio MPE | the edition has both `PIV` and `FIDO`; only it takes the device-wide reset |
+| `yubico:config-reference` (`e4775437c704`) | §Form Factor, §List of Capabilities, §Reading Information | `0x06` and `0x07` are Bio; the `PIV` and `CTAP2` bits; tags `0x04` and `0x01` |
+| `yubico:get-device-info` (`ee11cfd6f7ea`) | §Command APDU info, §Examples | the read before the reset, the same as `info --reader` |
 | `yubico:ykoath`, `oath-commands` | §CALCULATE INSTRUCTION, §Calculate | `CALCULATE` for one named account |
 
 Choices and inferences:
@@ -675,8 +678,15 @@ Choices and inferences:
   `PIN` to be set.
 - **A deletion is confirmed after the `PIN`**, so that whose credential or which fingerprint can be shown. §6.5.2.1
   lets a key expire an idle token after 30 seconds, and a slow answer may then be refused.
-- **Bio reset.** The page says what the command does on the Bio Multi-protocol Edition only; the model is not read
-  first.
+- **Bio reset.** The page says what the command does on the Bio Multi-protocol Edition only, so the device information
+  is read first. No page gives a field that names the edition. `config-reference` gives `0x06` and `0x07` as Bio, under
+  both the standard and the Security Key column, and `bio-mpe` says the edition has `PIV` and `FIDO`. That a Bio key
+  whose supported `USB` applications include `PIV` and `CTAP2` is that edition is an inference, the strictest the two
+  allow. Supported is read, not enabled. Anything else, or no answer, sends no reset. The two capability bytes are read
+  high byte first, as elsewhere; were that wrong the key would be refused.
+- **Bio reset, the read.** It goes through the `OTP` applet, as `info --reader` does. No served page says that a Bio
+  Multi-protocol key has that applet or answers the read there; if it does not, the command refuses it. The `CCID`
+  management read (`0x1d`) is documented without `P1` and `P2` and is not used.
 - **Nothing here was run against a key,** and no fingerprint key has been tried. Every test uses a fake card or `HID`
   device; the `pinUvAuthParam`s they expect were computed with Python's `hmac`.
 

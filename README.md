@@ -78,7 +78,10 @@ dependencies.
     ybkit config reset --reader <name>
 
 `config reset` is the device-wide reset of the YubiKey Bio Multi-protocol Edition: it **erases FIDO and PIV together**,
-after the word `ERASE-YUBIKEY`. Yubico describes it for that edition only.
+after the word `ERASE-YUBIKEY`. Yubico describes it for that edition only, so `ybkit` first reads the device information
+as `info --reader` does, and sends no reset unless the key reports a Bio form factor with PIV and FIDO2 supported over
+USB, or if that cannot be read. There is no override. The read goes through the OTP application: a key that does not
+answer it there cannot be reset by this command.
 
 The reader or device is always named. PINs are read from standard input, one per line, and **are visible as you type
 them**. A reset asks for a word first (`ERASE-OPENPGP`, `ERASE-PIV`, `ERASE-OATH`, `ERASE-FIDO`) and cannot be undone.

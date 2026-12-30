@@ -610,25 +610,130 @@ fn fingerprints_are_refused_before_a_pin_where_they_cannot_work() {
 
 const SELECT_MANAGEMENT: &[u8] = &[0, 0xa4, 4, 0, 8, 0xa0, 0, 0, 5, 0x27, 0x47, 0x11, 0x17];
 
-#[test]
-fn config_reset_sends_the_select_and_the_reset_after_its_word() {
-    let mut fake = Fake::new(&["ERASE-YUBIKEY"], &[OK, OK]);
-    let text = go("config reset --reader R", &mut fake).unwrap();
-    assert_eq!(text, "the key is reset");
-    assert_eq!(fake.sent(), [SELECT_MANAGEMENT, &[0, 0x1f, 0, 0]]);
-    assert!(fake.asked_before_opening());
-    assert!(fake.said.iter().any(|l| l.contains("ERASES EVERYTHING")));
+const SELECT_OTP: &[u8] = &[0, 0xa4, 4, 0, 8, 0xa0, 0, 0, 5, 0x27, 0x20, 0x01, 0x01];
+const READ_INFO: &[u8] = &[0, 0x01, 0x13, 0];
 
+/// A device-information answer with its status word: the form factor and the supported `USB`
+/// applications, each left out when empty. `PIV` is never enabled, which must not matter.
+fn model(form: &[u8], supported: &[u8]) -> Vec<u8> {
+    let mut entries = Vec::new();
+    for (tag, value) in [(0x04, form), (0x01, supported), (0x03, &[0x02, 0x02][..])] {
+        if !value.is_empty() {
+            entries.extend([tag, u8::try_from(value.len()).unwrap()]);
+            entries.extend(value);
+        }
+    }
+    let mut data = vec![u8::try_from(entries.len()).unwrap()];
+    data.extend(entries);
+    data.extend(OK);
+    data
+}
+
+/// A Bio key that supports `U2F`, `PIV` and `FIDO2`.
+fn bio_multi_protocol() -> Vec<u8> {
+    model(&[0x06], &[0x02, 0x12])
+}
+
+#[test]
+fn config_reset_reads_the_model_then_selects_and_resets() {
+    for form in [0x06, 0x07] {
+        let info = model(&[form], &[0x02, 0x12]);
+        let mut fake = Fake::new(&["ERASE-YUBIKEY"], &[OK, &info, OK, OK]);
+        let text = go("config reset --reader R", &mut fake).unwrap();
+        assert_eq!(text, "the key is reset");
+        assert_eq!(
+            fake.sent(),
+            [SELECT_OTP, READ_INFO, SELECT_MANAGEMENT, &[0, 0x1f, 0, 0]]
+        );
+        assert!(fake.asked_before_opening());
+        assert!(fake.said.iter().any(|l| l.contains("ERASES EVERYTHING")));
+    }
+}
+
+#[test]
+fn config_reset_without_its_word_opens_nothing() {
     for typed in ["", "erase-yubikey", "ERASE-FIDO"] {
-        let mut fake = Fake::new(&[typed], &[OK, OK]);
+        let info = bio_multi_protocol();
+        let mut fake = Fake::new(&[typed], &[OK, &info, OK, OK]);
         go("config reset --reader R", &mut fake).unwrap_err();
         assert!(!fake.opened(), "{typed}");
     }
+}
 
-    let mut fake = Fake::new(&["ERASE-YUBIKEY"], &[&[0x6a, 0x82], OK]);
+#[test]
+fn config_reset_sends_no_reset_to_a_key_not_identified_as_bio_multi_protocol() {
+    let both: &[u8] = &[0x02, 0x12];
+    for (form, supported) in [
+        // Other bodies, the undefined byte, one no table lists, none at all, two bytes.
+        (&[0x00][..], both),
+        (&[0x01], both),
+        (&[0x05], both),
+        (&[0x08], both),
+        (&[0x46], both),
+        (&[0x86], both),
+        (&[], both),
+        // A Bio body without PIV, without FIDO2, without the field, or in one byte.
+        (&[0x06], &[0x02, 0x02]),
+        (&[0x07], &[0x00, 0x12]),
+        (&[0x06], &[]),
+        (&[0x06], &[0x12]),
+        // The bytes the other way round.
+        (&[0x06], &[0x12, 0x02]),
+    ] {
+        let info = model(form, supported);
+        let mut fake = Fake::new(&["ERASE-YUBIKEY"], &[OK, &info, OK, OK]);
+        let error = go("config reset --reader R", &mut fake).unwrap_err();
+        assert!(
+            error.contains("does not identify itself") && error.contains("reset was not sent"),
+            "{form:02x?} {supported:02x?}: {error}"
+        );
+        assert_eq!(fake.sent(), [SELECT_OTP, READ_INFO], "{form:02x?}");
+    }
+}
+
+#[test]
+fn config_reset_sends_no_reset_when_the_model_cannot_be_read() {
+    let good = bio_multi_protocol();
+    // The same answer with a status word that is not success.
+    let mut warned = good.clone();
+    let at = warned.len() - 2;
+    warned[at..].copy_from_slice(&[0x63, 0x00]);
+    // A total length that does not match.
+    let mut wrong = good.clone();
+    wrong[0] += 1;
+    // The form factor twice: a Nano, then a Bio.
+    let twice: &[u8] = &[10, 4, 1, 2, 4, 1, 6, 1, 2, 2, 0x12, 0x90, 0x00];
+    for reply in [
+        &warned[..],
+        &wrong,
+        twice,
+        &[0x6d, 0x00],
+        &[0x90, 0x00],
+        &[0x90],
+    ] {
+        let mut fake = Fake::new(&["ERASE-YUBIKEY"], &[OK, reply, OK, OK]);
+        let error = go("config reset --reader R", &mut fake).unwrap_err();
+        assert!(
+            error.contains("reset was not sent"),
+            "{reply:02x?}: {error}"
+        );
+        assert_eq!(fake.sent(), [SELECT_OTP, READ_INFO], "{reply:02x?}");
+    }
+
+    let mut fake = Fake::new(&["ERASE-YUBIKEY"], &[&[0x6a, 0x82], &good, OK, OK]);
+    let error = go("config reset --reader R", &mut fake).unwrap_err();
+    assert!(error.contains("reset was not sent"), "{error}");
+    assert_eq!(fake.sent(), [SELECT_OTP]);
+}
+
+#[test]
+fn config_reset_reports_a_refused_select_or_reset() {
+    let info = bio_multi_protocol();
+    let mut fake = Fake::new(&["ERASE-YUBIKEY"], &[OK, &info, &[0x6a, 0x82], OK]);
     go("config reset --reader R", &mut fake).unwrap_err();
-    assert_eq!(fake.sent(), [SELECT_MANAGEMENT]);
-    let mut fake = Fake::new(&["ERASE-YUBIKEY"], &[OK, &[0x6f, 0x00]]);
+    assert_eq!(fake.sent(), [SELECT_OTP, READ_INFO, SELECT_MANAGEMENT]);
+
+    let mut fake = Fake::new(&["ERASE-YUBIKEY"], &[OK, &info, OK, &[0x6f, 0x00]]);
     let error = go("config reset --reader R", &mut fake).unwrap_err();
     assert!(error.ends_with("6F00"), "{error}");
 }

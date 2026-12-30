@@ -72,20 +72,25 @@ fn select_otp() -> Result<Vec<u8>, String> {
     )
 }
 
-/// The device information, read through the `OTP` applet (`yubico:get-device-info`).
-pub fn device(reader: &str, host: &mut impl Host) -> Result<String, String> {
-    let open = select_otp()?;
+/// `SELECT` the `OTP` applet and read the device information through it (`yubico:get-device-info`).
+/// Nothing else is sent.
+pub fn read(card: &mut dyn Transmit) -> Result<DeviceInfo, String> {
+    select(card, &select_otp()?, "OTP")?;
     let request = apdu(&read_device_info(), false)?;
-    host.with_card(reader, &mut |card| {
-        select(card, &open, "OTP")?;
-        match exchange(card, &request, "read device information")? {
-            (data, 0x9000) => DeviceInfo::parse(&data)
-                .map(|info| report::render(&info).trim_end().to_owned())
-                .map_err(|error| format!("cannot read the answer: {error}")),
-            (_, status) => Err(format!(
-                "read device information: the card answered {status:04X}"
-            )),
+    match exchange(card, &request, "read device information")? {
+        (data, 0x9000) => {
+            DeviceInfo::parse(&data).map_err(|error| format!("cannot read the answer: {error}"))
         }
+        (_, status) => Err(format!(
+            "read device information: the card answered {status:04X}"
+        )),
+    }
+}
+
+/// `info`: what the device reports of itself.
+pub fn device(reader: &str, host: &mut impl Host) -> Result<String, String> {
+    host.with_card(reader, &mut |card| {
+        Ok(report::render(&read(card)?).trim_end().to_owned())
     })
 }
 
