@@ -881,6 +881,14 @@ fn objects_are_read_and_written_by_name_or_tag() {
         assert!(go(&line, &typed, &Script::default(), &mut fake).is_err());
         assert_eq!(fake.opened, 0, "{name}");
     }
+    // The factory attestation certificate asks for its own word.
+    for name in ["attestation", "5fff01"] {
+        let mut fake = with_file(h("aa"));
+        let line = format!("piv objects import {name} f");
+        let error = go(&line, &typed, &Script::default(), &mut fake).unwrap_err();
+        assert!(error.contains("not confirmed"), "{error}");
+        assert_eq!(fake.opened, 0, "{name}");
+    }
 }
 
 // --- refusals ---

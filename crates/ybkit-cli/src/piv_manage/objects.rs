@@ -5,7 +5,7 @@
 use super::card::{
     ask_management_key, ask_pin, fetch, open, parts, refused, send, unlock, verify_pin,
 };
-use super::certs::{get_data, put_data};
+use super::certs::{ATTESTATION_OBJECT, get_data, put_data};
 use super::x509;
 use crate::admin::{Host, confirm};
 use crate::report::hex;
@@ -139,14 +139,24 @@ pub fn import(
             "the file must hold 1 to {LONGEST} bytes; nothing was sent"
         ));
     }
-    confirm(
-        host,
-        "OVERWRITE-OBJECT",
-        &format!(
-            "This replaces the data object {:06x} on: {reader}",
-            object.0
-        ),
-    )?;
+    let (word, loss) = if object.0 == ATTESTATION_OBJECT {
+        (
+            "REPLACE-ATTESTATION-CERTIFICATE",
+            format!(
+                "This replaces the attestation certificate on: {reader}\nThe one from the \
+                 factory can NEVER be restored, not even by a reset"
+            ),
+        )
+    } else {
+        (
+            "OVERWRITE-OBJECT",
+            format!(
+                "This replaces the data object {:06x} on: {reader}",
+                object.0
+            ),
+        )
+    };
+    confirm(host, word, &loss)?;
     let key = ask_management_key(host)?;
     let request = parts(&put_data(object.0, &content), false)?;
     host.with_card(reader, &mut |card| {
