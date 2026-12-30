@@ -4,12 +4,17 @@
 
 ## Commands
 
-Run these from this directory; all four must pass before a change is done.
+Run these from this directory; all of them must pass before a change is done.
 
     cargo fmt --check
+    cargo clippy --all-targets --all-features -- -D warnings
     cargo clippy --all-targets -- -D warnings
+    cargo test --all-features
     cargo test
-    cargo doc --no-deps
+    cargo doc --no-deps --all-features
+
+The `ybkit` command is behind the `cli` feature, which is not a default. Without `--all-features` cargo skips the
+command and its tests without saying so. The runs without it check the library alone, which has no dependencies.
 
 ## Invariants
 

@@ -6,7 +6,55 @@ rust-version.workspace = true
 license.workspace = true
 description = "YubiKey device protocols (management, OTP, OATH, PIV management, FIDO) as typed, I/O-free Rust crates, built from Yubico's published documentation"
 readme = "../../README.md"
-publish = false # remove once the name is confirmed free: python names.py --crates ybkit
+# Remove once the name is confirmed free: python names.py --crates ybkit
+# Publishing would also need a registry version of gpgkit and pcsckit, optional or not.
+publish = false
+
+[features]
+# The `ybkit` command. Not a default: the library has no dependencies.
+cli = [
+    "dep:gpgkit",
+    "dep:pcsckit",
+    "dep:aes",
+    "dep:cbc",
+    "dep:des",
+    "dep:getrandom",
+    "dep:hkdf",
+    "dep:hmac",
+    "dep:p256",
+    "dep:pbkdf2",
+    "dep:sha1",
+    "dep:sha2",
+    "dep:zeroize",
+]
+
+[[bin]]
+name = "ybkit"
+path = "src/bin/ybkit/main.rs"
+required-features = ["cli"]
+doc = false # the library of the same name owns target/doc/ybkit
+
+[dependencies]
+# All optional, all for the command line only.
+# The OpenPGP card commands, and the system PC/SC service that carries them. Both have no
+# third-party code.
+gpgkit = { git = "https://github.com/b1tninja-labs/gpgkit", rev = "ed9275189ebdaea22837b9c59deda687912ff203", optional = true }
+pcsckit = { git = "https://github.com/b1tninja-labs/pcsckit", rev = "b5244ecefd1f871f5fb9beb146538342d4a8501c", optional = true }
+
+# Cryptography (OATH password, FIDO PIN/UV protocols, OpenPGP KDF, PIV management key and
+# certificate digests), from RustCrypto; no primitive is written here. `getrandom` asks the
+# operating system for random bytes.
+aes = { version = "=0.8.4", features = ["zeroize"], optional = true }
+cbc = { version = "=0.1.2", default-features = false, optional = true }
+des = { version = "=0.8.1", features = ["zeroize"], optional = true }
+getrandom = { version = "=0.3.4", optional = true }
+hkdf = { version = "=0.12.4", optional = true }
+hmac = { version = "=0.12.1", optional = true }
+p256 = { version = "=0.13.2", default-features = false, features = ["ecdh"], optional = true }
+pbkdf2 = { version = "=0.12.2", default-features = false, features = ["hmac"], optional = true }
+sha1 = { version = "=0.10.6", optional = true }
+sha2 = { version = "=0.10.9", optional = true }
+zeroize = { version = "=1.8.2", optional = true }
 
 [lints]
 workspace = true

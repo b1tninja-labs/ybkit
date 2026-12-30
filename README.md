@@ -6,10 +6,17 @@ Status: protocols as typed values with gaps (`ROADMAP.md`), and a command that r
 PINs and passwords, lists `FIDO` credentials, resets applications, writes OTP slots and manages PIV keys and certificates.
 `docs/ykman-parity.md` sets it beside Yubico's `ykman`.
 
+## Install
+
+    cargo install --path crates/ybkit --features cli
+
+The command is the `cli` feature of the `ybkit` crate. It is not a default feature, so a program that depends on the
+library gets no dependencies.
+
 ## Use
 
-    cargo run -p ybkit-cli -- info --device <path or Windows instance id>
-    cargo run -p ybkit-cli -- decode <hex of a device-information answer>
+    cargo run -p ybkit --features cli -- info --device <path or Windows instance id>
+    cargo run -p ybkit --features cli -- decode <hex of a device-information answer>
 
 `info` reads the key's firmware, serial number and which applications are supported and enabled. It writes
 no configuration, and opens only the device you name. On Windows the FIDO interface opens only from an
@@ -65,7 +72,7 @@ for a word first. Some cannot be taken back: the minimum PIN length **only goes 
 enabled, and a deleted credential is gone; only `fido reset`, which erases every credential, undoes the first two.
 The fingerprint commands have **never been tried on a fingerprint key**.
 
-The cryptography comes from the `RustCrypto` crates and is in `ybkit-cli` alone; the library `ybkit` has no
+The cryptography comes from the `RustCrypto` crates and is in the `cli` feature alone; without it the library `ybkit` has no
 dependencies.
 
 ## PINs and resets
@@ -95,7 +102,7 @@ On an OpenPGP card set to derived (KDF) PINs, the derived value is computed and 
 These have been tested against fake devices only, never against a key. Not built: OpenPGP PIN blocks and a PIV PUK
 shorter than eight characters.
 
-Building needs the PC/SC library: on Debian, `libpcsclite-dev`; Windows has it.
+Building the command needs the PC/SC library: on Debian, `libpcsclite-dev`; Windows has it.
 
 ## OTP slots
 
@@ -174,8 +181,10 @@ generated management key is printed before it is set: keep it. Some bytes are in
 ## Develop
 
     cargo fmt --check
+    cargo clippy --all-targets --all-features -- -D warnings
     cargo clippy --all-targets -- -D warnings
+    cargo test --all-features
     cargo test
-    cargo doc --no-deps
+    cargo doc --no-deps --all-features
 
 Minimum supported Rust version: 1.85 (see `docs/msrv.md`). Contributing: `CONTRIBUTING.md`.

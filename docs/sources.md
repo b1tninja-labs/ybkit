@@ -380,7 +380,7 @@ Added 2026-12-25. `crates/ybkit/src/ctaphid.rs` is from `fido:ctap-2.3`: the two
 The read itself is `FIDO_READ_COMMAND` (`yubico:config-reference§Reading Information`), sent with no data.
 
 Not from a served document: the report-number byte that precedes a packet on Windows and on a Linux write is
-operating-system `HID` behaviour; the Windows interface-class identifier in `crates/ybkit-cli/src/device.rs` was read
+operating-system `HID` behaviour; the Windows interface-class identifier in `crates/ybkit/src/bin/ybkit/device.rs` was read
 from this machine's registry. Without elevation, Windows refused to open the `FIDO` interface.
 
 Run once on 2026-12-25, at the owner's request, against a firmware 5.7.4 key with form-factor byte `0x07`: the answer
@@ -388,7 +388,7 @@ parsed. It carried tags `0x0f`, `0x10`, `0x20` and `0x21`, which `yubico:config-
 kept all four unread (for `0x0f` since, see "Tag 0x0F of the device information"). The answer's serial number is not
 recorded.
 
-Added 2026-12-27: a unit test of `crates/ybkit-cli/src/main.rs` runs `ybkit info` over a fake transport and compares
+Added 2026-12-27: a unit test of `crates/ybkit/src/bin/ybkit/main.rs` runs `ybkit info` over a fake transport and compares
 every report written: `CTAPHID_INIT` and `FIDO_READ_COMMAND` with no data, nothing else. It opens no device, so the
 opening of the file and its time limit are outside it.
 
@@ -406,7 +406,7 @@ and shows it as `iAP detection`.
 
 ## PIN changes and resets from the command line
 
-Read 2026-12-29 for `crates/ybkit-cli` and the standard `PIV` shapes in `crates/ybkit/src/piv`. No implementation
+Read 2026-12-29 for `crates/ybkit/src/bin/ybkit` and the standard `PIV` shapes in `crates/ybkit/src/piv`. No implementation
 source was read for a layout: `gpgkit` and `pcsckit` are the owner's libraries, used through their public interfaces.
 
 | Source | Sections | Used for |
@@ -440,7 +440,7 @@ Choices and inferences:
 
 ## Read-only commands
 
-Read 2026-12-29 for the reading commands of `crates/ybkit-cli`. No `ykman` or other implementation source.
+Read 2026-12-29 for the reading commands of `crates/ybkit/src/bin/ybkit`. No `ykman` or other implementation source.
 
 | Source | Sections | Used for |
 |---|---|---|
@@ -476,7 +476,7 @@ Choices and inferences:
 
 ## Cryptography for the command line
 
-Read 2026-12-29 for `crates/ybkit-cli`: the `OATH` password, the `FIDO` `PIN` and credential list, and the `OpenPGP`
+Read 2026-12-29 for `crates/ybkit/src/bin/ybkit`: the `OATH` password, the `FIDO` `PIN` and credential list, and the `OpenPGP`
 `KDF`. The primitives are `RustCrypto` crates (the owner approved them for this crate only); random bytes come from the
 operating system through `getrandom`. No implementation source was read for a layout or a derivation; `gpgkit`, the
 owner's library, was used through its public types.
@@ -553,7 +553,7 @@ Choices and inferences:
 
 ## OTP slot writes and challenge-response
 
-Read 2026-12-29 for `crates/ybkit/src/otp/program.rs` and `crates/ybkit-cli/src/otp_write.rs`. No implementation source
+Read 2026-12-29 for `crates/ybkit/src/otp/program.rs` and `crates/ybkit/src/bin/ybkit/otp_write.rs`. No implementation source
 beyond the header the collection serves was read.
 
 | Source | Sections | Used for |
@@ -584,7 +584,7 @@ settle these if imported. Nothing here was run against a key.
 
 ## OpenPGP writes, certificates and attestation from the command line
 
-Read 2026-12-29 for `crates/ybkit-cli/src/openpgp/manage.rs`. No `ykman` or other implementation source; `gpgkit` is
+Read 2026-12-29 for `crates/ybkit/src/bin/ybkit/openpgp/manage.rs`. No `ykman` or other implementation source; `gpgkit` is
 used through its public interface.
 
 | Source | Sections | Used for |
@@ -620,7 +620,7 @@ Choices and inferences:
 
 ## PIV management from the command line
 
-`ybkit-cli`, `src/piv_manage*`. Read 2026-12-29. Nothing here was run against a key.
+`crates/ybkit/src/bin/ybkit/piv_manage*`. Read 2026-12-29. Nothing here was run against a key.
 
 | Built | From |
 |---|---|
@@ -652,7 +652,7 @@ after a certificate changes; certificate extensions.
 
 ## FIDO writes, the Bio reset and named OATH codes
 
-Read 2026-12-29 for `crates/ybkit-cli`. No `ykman` or other implementation source.
+Read 2026-12-29 for `crates/ybkit/src/bin/ybkit`. No `ykman` or other implementation source.
 
 | Source | Sections | Used for |
 |---|---|---|
