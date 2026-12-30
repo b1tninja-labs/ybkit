@@ -16,7 +16,7 @@ The `ybkit` side is read from the code. Nothing here says a command has worked a
 |---|---|
 | done | a `ybkit` command does it, within the limit noted |
 | library only | `ybkit`, or `gpgkit` for standard OpenPGP card commands, builds the card commands; no command line sends them |
-| needs cryptography | cannot work without an operation neither has: a password-derived key, management key or PIN/UV authentication, secure messaging |
+| needs cryptography | cannot work without an operation not yet built: management key authentication, a signature, `PIN/UV` authentication for a command not yet covered, secure messaging |
 | needs a specification | the bytes are in no page served by `primarysource` |
 | needs a transport | `ybkit` has `CTAPHID` to a named device and `PC/SC` only |
 | not built | nothing above stands in the way |
@@ -53,24 +53,27 @@ A row that names two needs has both.
 
 | `ykman` | `ybkit` | Status | Note |
 |---|---|---|---|
-| `fido info` | `fido info --device` | done | `authenticatorGetInfo` as sent; the PIN tries `ykman` also shows are not read (not built) |
+| `fido info` | `fido info --device` | done | `authenticatorGetInfo` as sent, and the PIN tries left when a PIN is set |
 | `fido reset` | `fido reset --device` | done | |
-| `fido access change-pin` (`--u2f`) | | needs cryptography | the `U2F` PIN of FIPS keys also needs a specification |
-| `fido access verify-pin`, `unlock`, `force-change`, `set-min-length` (`--rp-id`) | | needs cryptography | |
-| `fido config enable-ep-attestation`, `toggle-always-uv` | | needs cryptography | |
-| `fido credentials list` (`--csv`), `delete` | | needs cryptography | |
-| `fido fingerprints add`, `list`, `delete`, `rename` | | needs cryptography | |
+| `fido access change-pin` | `fido access change-pin --device` | done | sets a PIN when none is set; printable `ASCII` only |
+| `fido access change-pin --u2f` | | needs a specification | the `U2F` PIN of FIPS keys |
+| `fido access verify-pin`, `unlock`, `force-change`, `set-min-length` (`--rp-id`) | | not built | the `PIN/UV` protocols are there; `unlock`, `force-change` and `set-min-length` write, which the safety rule does not cover yet |
+| `fido config enable-ep-attestation`, `toggle-always-uv` | | not built | writes `authenticatorConfig`, which the safety rule does not cover yet |
+| `fido credentials list` | `fido credentials list --device` | done | asks for the PIN, takes one try if wrong; `--csv` is not built |
+| `fido credentials delete` | | not built | destroys a credential, which the safety rule does not cover yet |
+| `fido fingerprints add`, `list`, `delete`, `rename` | | not built | writes, which the safety rule does not cover yet; `list` needs no new cryptography |
 
 ## OATH
 
-A password-protected application needs cryptography for every command but `info` and `reset`.
+A password-protected application is unlocked with its password, asked for on standard input.
 
 | `ykman` | `ybkit` | Status | Note |
 |---|---|---|---|
-| `oath info` | `oath info --reader` | done | version and whether a password is set |
+| `oath info` | `oath info --reader` | done | version and whether a password is set; needs no password |
 | `oath reset` | `oath reset --reader` | done | |
-| `oath access change` (`--new-password`, `--clear`) | | needs cryptography | `set_code` and `remove_code` are built |
-| `oath access remember`, `forget`, `--remember` | | needs cryptography | and a store on the host |
+| `oath access change` | `oath access change --reader` | done | sets or changes; `--new-password` is not taken, since a password on a command line is kept in histories |
+| `oath access change --clear` | `oath access change --clear --reader` | done | the removal bytes are a reading of the page |
+| `oath access remember`, `forget`, `--remember` | | not built | needs a store on the host |
 | `oath accounts list` | `oath accounts list --reader` | done | `--oath-type` and `--period` columns and `--show-hidden` are not built |
 | `oath accounts code` | `oath accounts code --reader` | done | every TOTP account that needs no touch |
 | `oath accounts code QUERY`, `--single` | | not built | |
@@ -87,7 +90,7 @@ A password-protected application needs cryptography for every command but `info`
 |---|---|---|---|
 | `openpgp info` | `openpgp info --reader` | done | Yubico's firmware version (needs a specification) is not shown |
 | `openpgp reset` | `openpgp reset --reader` | done | |
-| `openpgp access change-pin`, `change-admin-pin` | the same words | done | no KDF or PIN block (needs cryptography for KDF) |
+| `openpgp access change-pin`, `change-admin-pin` | the same words | done | derived (KDF) PINs are computed; no PIN block format |
 | `openpgp access unblock-pin` with the admin PIN | `openpgp unblock-pin` | done | |
 | `openpgp access unblock-pin --reset-code` | | library only | `gpgkit` |
 | `openpgp access change-reset-code` | | library only | `gpgkit` |

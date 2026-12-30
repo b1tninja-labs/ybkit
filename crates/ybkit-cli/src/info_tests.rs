@@ -152,25 +152,12 @@ fn piv_info_before_5_3_asks_for_no_metadata() {
 
 #[test]
 fn oath_info_sends_only_select() {
-    for (selected, password) in [(OATH_OPEN, "not set"), (OATH_LOCKED, "set (")] {
+    for (selected, password) in [(OATH_OPEN, "not set"), (OATH_LOCKED, "password: set")] {
         let mut fake = Fake::new(&[], &[selected]);
         let text = go("oath info --reader R", &mut fake).unwrap();
         assert_eq!(fake.sent(), [OATH_SELECT]);
         assert!(text.contains("OATH version: 5.7.4"), "{text}");
         assert!(text.contains(password), "{text}");
-    }
-}
-
-#[test]
-fn a_password_protected_oath_application_gets_nothing_after_select() {
-    for words in [
-        "oath accounts list --reader R",
-        "oath accounts code --reader R",
-    ] {
-        let mut fake = Fake::new(&[], &[OATH_LOCKED, OK]);
-        let error = go(words, &mut fake).unwrap_err();
-        assert_eq!(fake.sent(), [OATH_SELECT], "{words}");
-        assert!(error.contains("password"), "{error}");
     }
 }
 
@@ -227,9 +214,9 @@ fn oath_accounts_code_calculates_no_hotp_and_no_touch_credential() {
     );
 }
 
-/// `getInfo` answers in two packets; only `CTAPHID_INIT` and the one command are written.
+/// `getInfo` answers in two packets; `CTAPHID_INIT`, `getInfo` and `getPINRetries` are written.
 #[test]
-fn fido_info_sends_init_and_get_info() {
+fn fido_info_sends_init_get_info_and_the_retry_count() {
     let mut fake = Fake::new(&[], &[]);
     // versions, extensions, aaguid, options and firmwareVersion.
     let mut body = vec![0x00, 0xa5, 0x01, 0x81, 0x68];
@@ -243,15 +230,20 @@ fn fido_info_sends_init_and_get_info() {
     body.extend([0xf5, 0x0e, 0x1a, 0x00, 0x05, 0x07, 0x04]);
     // More than the first packet holds.
     assert!(body.len() > 57);
-    fake.cbor = body;
+    // Then `getPINRetries`, since a `PIN` is set.
+    fake.replies = [body, vec![0x00, 0xa1, 0x03, 0x08]].into();
     let text = go("fido info --device /dev/fake", &mut fake).unwrap();
     let sent = fake.sent();
-    assert_eq!(sent.len(), 2, "{sent:02x?}");
+    assert_eq!(sent.len(), 3, "{sent:02x?}");
     assert_eq!(sent[0][..8], [0, 0xff, 0xff, 0xff, 0xff, 0x86, 0, 8]);
     let mut command = vec![0; 65];
     command[1..9].copy_from_slice(&[0, 0, 0, 3, 0x90, 0, 1, 0x04]);
     assert_eq!(sent[1], command);
+    let mut retries = vec![0; 65];
+    retries[1..12].copy_from_slice(&[0, 0, 0, 3, 0x90, 0, 4, 0x06, 0xa1, 0x02, 0x01]);
+    assert_eq!(sent[2], retries);
     for line in [
+        "PIN tries left: 8",
         "versions: FIDO_2_0",
         "aaguid: 11111111111111111111111111111111",
         "options: {clientPin=true}",

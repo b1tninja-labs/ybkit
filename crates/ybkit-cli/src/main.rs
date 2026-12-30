@@ -1,15 +1,18 @@
 //! `ybkit`: read a `YubiKey`'s device information and applications, change and unblock `PIN`s, and
-//! reset applications. `info --device` sends only `CTAPHID_INIT` and the device-information read;
+//! reset applications, set the `OATH` password and the `FIDO` `PIN`, and list `FIDO` credentials.
+//! `info --device` sends only `CTAPHID_INIT` and the device-information read;
 //! the other reads and each command that changes something are their own subcommands (`admin`).
 //!
 //! A device or reader is opened only when it is named with `--device` or `--reader`.
 
 mod admin;
 mod cbor;
+mod crypto;
 mod date;
 mod device;
 mod fido;
 mod info;
+mod oath;
 mod openpgp;
 mod pcsc;
 mod piv;
@@ -17,7 +20,8 @@ mod report;
 
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ybkit::management::read::DeviceInfo;
 
@@ -29,7 +33,7 @@ Windows: the FIDO interface opens only from an administrator terminal. Find the 
   Get-PnpDevice -PresentOnly -Class HIDClass | Where-Object InstanceId -like 'HID\\VID_1050*'
 Linux: the device is the key's /dev/hidrawN.";
 
-/// How long a device may take before the program gives up.
+/// How long a device may take to answer a request before the program gives up.
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// The same when it waits for a touch: `fido:ctap-2.3§5` calls 30 s a reasonable wait.
 const TOUCH_TIMEOUT: Duration = Duration::from_secs(60);
@@ -58,7 +62,7 @@ fn main() -> ExitCode {
 struct System;
 
 impl admin::Host for System {
-    type Hid = std::fs::File;
+    type Hid = Timed;
 
     fn say(&mut self, line: &str) {
         eprintln!("{line}");
@@ -98,8 +102,13 @@ impl admin::Host for System {
             .as_secs()
     }
 
-    fn open_hid(&mut self, path: &str) -> Result<std::fs::File, String> {
+    fn open_hid(&mut self, path: &str) -> Result<Timed, String> {
         open_device(path, TOUCH_TIMEOUT)
+    }
+
+    fn random(&mut self, buffer: &mut [u8]) -> Result<(), String> {
+        getrandom::fill(buffer)
+            .map_err(|error| format!("the operating system gave no random bytes: {error}"))
     }
 }
 
@@ -115,20 +124,74 @@ fn run<D: Read + Write>(
     }
 }
 
-/// Open the device and start the clock on it.
-fn open_device(path: &str, limit: Duration) -> Result<std::fs::File, String> {
+/// An opened device with a limit on each wait for an answer. The time a person takes to type between
+/// two requests does not count.
+struct Timed {
+    file: std::fs::File,
+    clock: Arc<Mutex<Clock>>,
+}
+
+/// When the last request was written, and whether an answer to it is being waited for.
+struct Clock {
+    sent: Instant,
+    reading: bool,
+}
+
+impl Timed {
+    fn mark(&self, change: impl FnOnce(&mut Clock)) {
+        if let Ok(mut clock) = self.clock.lock() {
+            change(&mut clock);
+        }
+    }
+}
+
+impl Read for Timed {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.mark(|clock| clock.reading = true);
+        let count = self.file.read(buffer);
+        self.mark(|clock| clock.reading = false);
+        count
+    }
+}
+
+impl Write for Timed {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.mark(|clock| clock.sent = Instant::now());
+        self.file.write(buffer)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
+/// Open the device and watch the clock on it.
+fn open_device(path: &str, limit: Duration) -> Result<Timed, String> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open(path)
         .map_err(|error| format!("cannot open {path}: {error}"))?;
+    let clock = Arc::new(Mutex::new(Clock {
+        sent: Instant::now(),
+        reading: false,
+    }));
     // Reads block, and `std` gives no timeout for a device.
+    let watched = Arc::downgrade(&clock);
     std::thread::spawn(move || {
-        std::thread::sleep(limit);
-        eprintln!("the device did not answer in {} s", limit.as_secs());
-        std::process::exit(1);
+        while let Some(clock) = watched.upgrade() {
+            let late = clock
+                .lock()
+                .is_ok_and(|clock| clock.reading && clock.sent.elapsed() > limit);
+            if late {
+                eprintln!("the device did not answer in {} s", limit.as_secs());
+                std::process::exit(1);
+            }
+            drop(clock);
+            std::thread::sleep(Duration::from_millis(100));
+        }
     });
-    Ok(file)
+    Ok(Timed { file, clock })
 }
 
 fn info<D: Read + Write>(

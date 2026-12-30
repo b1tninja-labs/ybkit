@@ -5,12 +5,14 @@ use std::fmt::Write as _;
 
 use gpgkit::{
     AlgorithmAttributes, ApplicationRelatedData, ChangeablePassword, Command, DataObject, Encoding,
-    Kdf, KdfAlgorithm, KeyRef, KeyStatus, Password, PasswordFormat, PasswordStatus, Response,
-    Status, TouchPolicy, TransferLimits,
+    Kdf, KdfAlgorithm, KdfHash, KeyRef, KeyStatus, Password, PasswordFormat, PasswordStatus,
+    Response, Status, TouchPolicy, TransferLimits,
 };
 use ybkit::openpgp::TouchPolicy as YubicoTouch;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::admin::{Host, ask, ask_new, confirm, exchange, select};
+use crate::crypto::{self, Hash};
 use crate::date::utc;
 use crate::pcsc::Transmit;
 use crate::report::hex;
@@ -41,9 +43,11 @@ impl Action {
     }
 }
 
-/// The longest password sent: the card's own maximum is read too. Two of these fit one short
-/// command, so nothing here needs command chaining.
+/// The longest password taken: the card's own maximum is read too. Two of these, or two derived
+/// values, fit one short command, so nothing here needs command chaining.
 const LONGEST: usize = 127;
+/// The most octets a `KDF` is followed to hash: the largest count `RFC 4880` §3.7.1.3 can code.
+const MOST_HASHED: u32 = 65_011_712;
 /// How many `GET RESPONSE`s to follow before giving up.
 const PARTS: usize = 16;
 
@@ -92,9 +96,9 @@ impl Which {
         }
     }
 
-    /// Whether `typed` may be sent to this card as it is. A card that expects something else would
-    /// count it as a wrong `PIN`.
-    fn fits(self, status: &PasswordStatus, typed: &str) -> Result<(), String> {
+    /// Whether `value` may be sent to this card. A card that expects something else would count it
+    /// as a wrong `PIN`.
+    fn fits(self, status: &PasswordStatus, value: &[u8]) -> Result<(), String> {
         let (format, longest) = match self {
             Self::User => (status.user_format, status.user_max_length),
             Self::Admin => (status.admin_format, status.admin_max_length),
@@ -105,13 +109,36 @@ impl Which {
                     .to_owned(),
             );
         }
-        if typed.len() > usize::from(longest) {
+        if value.len() > usize::from(longest) {
             return Err(format!(
                 "this card takes a {} of at most {longest} bytes; no PIN was sent",
                 self.name()
             ));
         }
         Ok(())
+    }
+}
+
+/// The key derivation function of a card (`§4.3.2`): the card compares what it gives, not the
+/// `PIN`.
+struct Derivation {
+    hash: Hash,
+    count: u32,
+    user_salt: Vec<u8>,
+    admin_salt: Vec<u8>,
+}
+
+/// What is sent for `typed`: the `PIN` itself, or its derived value.
+fn value(kdf: Option<&Derivation>, which: Which, typed: &str) -> Zeroizing<Vec<u8>> {
+    match kdf {
+        None => Zeroizing::new(typed.as_bytes().to_vec()),
+        Some(kdf) => {
+            let salt = match which {
+                Which::User => &kdf.user_salt,
+                Which::Admin => &kdf.admin_salt,
+            };
+            crypto::s2k(kdf.hash, kdf.count, salt, typed.as_bytes())
+        }
     }
 }
 
@@ -125,7 +152,7 @@ pub fn run(action: Action, reader: &str, host: &mut impl Host) -> Result<String,
     }
 }
 
-fn ask_current(host: &mut impl Host, which: Which) -> Result<String, String> {
+fn ask_current(host: &mut impl Host, which: Which) -> Result<Zeroizing<String>, String> {
     let typed = ask(host, &format!("Current {}", which.name()))?;
     which.check(&typed)?;
     Ok(typed)
@@ -139,13 +166,15 @@ fn change(
 ) -> Result<String, String> {
     let current = ask_current(host, which)?;
     let new = ask_new(host, which.name(), |new| which.check(new))?;
-    let request = Command::change_password(password, current.as_bytes(), new.as_bytes())
-        .map_err(|error| error.to_string())?;
     host.with_card(reader, &mut |card| {
         select_application(card)?;
-        let status = ready(card, which)?;
+        let (status, kdf) = ready(card, which)?;
+        let current = value(kdf.as_ref(), which, &current);
+        let new = value(kdf.as_ref(), which, &new);
         which.fits(&status, &current)?;
         which.fits(&status, &new)?;
+        let request = Command::change_password(password, &current, &new)
+            .map_err(|error| error.to_string())?;
         attempt(card, &request, Some(&status), which, "change PIN")?;
         Ok(format!("the OpenPGP {} is changed", which.name()))
     })
@@ -270,13 +299,15 @@ fn touch(policy: TouchPolicy) -> &'static str {
 fn unblock(reader: &str, host: &mut impl Host) -> Result<String, String> {
     let admin = ask_current(host, Which::Admin)?;
     let new = ask_new(host, Which::User.name(), |new| Which::User.check(new))?;
-    let verify = Command::verify(Password::Admin, admin.as_bytes()).map_err(|e| e.to_string())?;
-    let set = Command::reset_retry_counter_as_admin(new.as_bytes()).map_err(|e| e.to_string())?;
     host.with_card(reader, &mut |card| {
         select_application(card)?;
-        let status = ready(card, Which::Admin)?;
+        let (status, kdf) = ready(card, Which::Admin)?;
+        let admin = value(kdf.as_ref(), Which::Admin, &admin);
+        let new = value(kdf.as_ref(), Which::User, &new);
         Which::Admin.fits(&status, &admin)?;
         Which::User.fits(&status, &new)?;
+        let verify = Command::verify(Password::Admin, &admin).map_err(|e| e.to_string())?;
+        let set = Command::reset_retry_counter_as_admin(&new).map_err(|e| e.to_string())?;
         attempt(
             card,
             &verify,
@@ -330,10 +361,11 @@ fn reset(reader: &str, host: &mut impl Host) -> Result<String, String> {
                     status.admin_tries
                 ));
             }
-            no_kdf(card)?;
+            let kdf = derivation(card)?;
+            let admin = value(kdf.as_ref(), Which::Admin, &admin);
             Which::Admin.fits(&status, &admin)?;
-            let verify = Command::verify(Password::Admin, admin.as_bytes())
-                .map_err(|error| error.to_string())?;
+            let verify =
+                Command::verify(Password::Admin, &admin).map_err(|error| error.to_string())?;
             attempt(
                 card,
                 &verify,
@@ -386,6 +418,8 @@ fn send(
     let mut data = Vec::new();
     for _ in 0..PARTS {
         let (part, word) = exchange(card, &bytes, what)?;
+        // The command can carry a PIN.
+        bytes.zeroize();
         data.extend(part);
         let answer = Response {
             data: &[],
@@ -430,43 +464,61 @@ fn password_status(card: &mut dyn Transmit) -> Result<PasswordStatus, String> {
         .map_err(|error| format!("reading the PIN status: {error}; no PIN was sent"))
 }
 
-/// Refuse a card with a key derivation function (`§4.3.2`): it expects a derived value, and the
-/// `PIN` itself would count as wrong.
-fn no_kdf(card: &mut dyn Transmit) -> Result<(), String> {
+/// The card's `KDF` object (`F9`), `None` when `PIN`s go as they are. One that cannot be followed
+/// stops everything, since a wrongly made value would count as a wrong `PIN`.
+fn derivation(card: &mut dyn Transmit) -> Result<Option<Derivation>, String> {
     let (data, answer) = read(card, DataObject::Kdf)?;
-    let plain = match answer {
-        Status::ReferencedDataNotFound => true,
-        Status::Success => {
-            Kdf::parse(&data)
-                .map_err(|error| format!("reading the KDF object: {error}; no PIN was sent"))?
-                .algorithm
-                == KdfAlgorithm::None
-        }
+    match answer {
+        Status::ReferencedDataNotFound => return Ok(None),
+        Status::Success => {}
         other => {
             return Err(format!(
                 "reading the KDF object: the card answered {:04X}; no PIN was sent",
                 other.word()
             ));
         }
-    };
-    if plain {
-        Ok(())
-    } else {
-        Err("this card derives its PINs (KDF), which ybkit cannot do; no PIN was sent".to_owned())
     }
+    let kdf = Kdf::parse(&data)
+        .map_err(|error| format!("reading the KDF object: {error}; no PIN was sent"))?;
+    if kdf.algorithm == KdfAlgorithm::None {
+        return Ok(None);
+    }
+    let (Some(hash), Some(count), Some(user), Some(admin)) =
+        (kdf.hash, kdf.iterations, kdf.user_salt, kdf.admin_salt)
+    else {
+        return Err("the card's KDF object is incomplete; no PIN was sent".to_owned());
+    };
+    if count > MOST_HASHED {
+        return Err(format!(
+            "the card's KDF asks for {count} octets to be hashed, more than the {MOST_HASHED} \
+             ybkit goes to; no PIN was sent"
+        ));
+    }
+    Ok(Some(Derivation {
+        hash: match hash {
+            KdfHash::Sha256 => Hash::Sha256,
+            KdfHash::Sha512 => Hash::Sha512,
+        },
+        count,
+        user_salt: user.to_vec(),
+        admin_salt: admin.to_vec(),
+    }))
 }
 
 /// Everything read before a `PIN` of the kind `which` is compared by the card.
-fn ready(card: &mut dyn Transmit, which: Which) -> Result<PasswordStatus, String> {
+fn ready(
+    card: &mut dyn Transmit,
+    which: Which,
+) -> Result<(PasswordStatus, Option<Derivation>), String> {
     let status = password_status(card)?;
-    no_kdf(card)?;
+    let kdf = derivation(card)?;
     if which.tries(&status) == 0 {
         return Err(format!(
             "the {} is blocked (tries left: 0); no PIN was sent",
             which.name()
         ));
     }
-    Ok(status)
+    Ok((status, kdf))
 }
 
 /// Send a command that carries a `PIN` the card compares. On failure say how many tries are left.

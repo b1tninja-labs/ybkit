@@ -1,4 +1,4 @@
-//! `CTAPHID` framing, enough to send one short request and read its answer.
+//! `CTAPHID` framing: a request in one or more packets, and its answer.
 //!
 //! Source: `fido:ctap-2.3§11.2.4` (packets), `§11.2.9.1.3` (`CTAPHID_INIT`), `§11.2.9.1.6`
 //! (`CTAPHID_ERROR`) and `§11.2.9.1.7` (`CTAPHID_KEEPALIVE`). No I/O: the caller moves the packets.
@@ -27,6 +27,14 @@ pub const CAPABILITIES_AT: usize = 16;
 /// The `CTAP` command byte of `authenticatorReset` (`fido:ctap-2.3§6.6`), which **destroys every
 /// credential**. It is sent alone as the data of [`CBOR`].
 pub const AUTHENTICATOR_RESET: u8 = 0x07;
+/// The `CTAP` command byte of `authenticatorClientPIN` (`fido:ctap-2.3§6.5`).
+pub const AUTHENTICATOR_CLIENT_PIN: u8 = 0x06;
+/// The `CTAP` command byte of `authenticatorCredentialManagement` (`fido:ctap-2.3§6.8`).
+pub const AUTHENTICATOR_CREDENTIAL_MANAGEMENT: u8 = 0x0a;
+/// The same command as `FIDO_2_1_PRE` authenticators know it (`fido:ctap-2.3§6.13`).
+pub const AUTHENTICATOR_CREDENTIAL_MANAGEMENT_PREVIEW: u8 = 0x41;
+/// The longest message: one first packet and 128 continuations (`§11.2.4`).
+pub const MESSAGE_LIMIT: usize = PACKET_LENGTH - FIRST_HEADER + 128 * (PACKET_LENGTH - NEXT_HEADER);
 /// The `CTAP` command byte of `authenticatorGetInfo` (`fido:ctap-2.3§6.4`). It takes no parameters
 /// and is sent alone as the data of [`CBOR`].
 pub const AUTHENTICATOR_GET_INFO: u8 = 0x04;
@@ -39,7 +47,7 @@ const NEXT_HEADER: usize = 5;
 /// Why a request could not be framed or an answer read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HidError {
-    /// The request does not fit one packet; longer requests are not built.
+    /// The request does not fit: one packet for [`request`], a message for [`packets`].
     TooLong(usize),
     /// The device answered `CTAPHID_ERROR` with this code.
     Device(u8),
@@ -52,7 +60,7 @@ pub enum HidError {
 impl fmt::Display for HidError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::TooLong(n) => write!(f, "a request of {n} bytes does not fit one packet"),
+            Self::TooLong(n) => write!(f, "a request of {n} bytes does not fit"),
             Self::Device(code) => write!(f, "the device answered error {code:#04x}"),
             Self::Unexpected(byte) => write!(f, "unexpected packet, byte {byte:#04x}"),
             Self::ShortInit(n) => write!(f, "an init answer of {n} bytes is under 17"),
@@ -78,6 +86,35 @@ pub fn request(channel: u32, command: u8, data: &[u8]) -> Result<[u8; PACKET_LEN
     packet[5..FIRST_HEADER].copy_from_slice(&length.to_be_bytes());
     packet[FIRST_HEADER..FIRST_HEADER + data.len()].copy_from_slice(data);
     Ok(packet)
+}
+
+/// A request as packets: the first as [`request`] makes it, then continuations numbered from zero,
+/// each zero-filled to the full size (`§11.2.4`).
+///
+/// # Errors
+///
+/// When `data` is longer than [`MESSAGE_LIMIT`].
+pub fn packets(
+    channel: u32,
+    command: u8,
+    data: &[u8],
+) -> Result<Vec<[u8; PACKET_LENGTH]>, HidError> {
+    if data.len() > MESSAGE_LIMIT {
+        return Err(HidError::TooLong(data.len()));
+    }
+    let length = u16::try_from(data.len()).map_err(|_| HidError::TooLong(data.len()))?;
+    let (head, rest) = data.split_at(data.len().min(PACKET_LENGTH - FIRST_HEADER));
+    let mut first = request(channel, command, head)?;
+    first[5..FIRST_HEADER].copy_from_slice(&length.to_be_bytes());
+    let mut all = vec![first];
+    for (sequence, part) in (0_u8..).zip(rest.chunks(PACKET_LENGTH - NEXT_HEADER)) {
+        let mut packet = [0; PACKET_LENGTH];
+        packet[..4].copy_from_slice(&channel.to_be_bytes());
+        packet[4] = sequence;
+        packet[NEXT_HEADER..][..part.len()].copy_from_slice(part);
+        all.push(packet);
+    }
+    Ok(all)
 }
 
 /// The answer to one request, collected packet by packet.
@@ -130,7 +167,7 @@ impl Answer {
             }
             let length = usize::from(u16::from_be_bytes([packet[5], packet[6]]));
             // 128 continuations carry the most an answer can hold (`§11.2.4`).
-            if length > PACKET_LENGTH - FIRST_HEADER + 128 * (PACKET_LENGTH - NEXT_HEADER) {
+            if length > MESSAGE_LIMIT {
                 return Err(HidError::Unexpected(packet[5]));
             }
             self.length = Some(length);

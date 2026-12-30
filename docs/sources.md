@@ -474,6 +474,47 @@ Choices and inferences:
   checked.
 - **Nothing here was run against a key.** Every test uses a fake card or `HID` device.
 
+## Cryptography for the command line
+
+Read 2026-12-29 for `crates/ybkit-cli`: the `OATH` password, the `FIDO` `PIN` and credential list, and the `OpenPGP`
+`KDF`. The primitives are `RustCrypto` crates (the owner approved them for this crate only); random bytes come from the
+operating system through `getrandom`. No implementation source was read for a layout or a derivation; `gpgkit`, the
+owner's library, was used through its public types.
+
+| Source | Sections | Used for |
+|---|---|---|
+| `yubico:ykoath` | the whole page | `SELECT` name, challenge and algorithm, `VALIDATE`, `SET CODE`, `PBKDF2` (1000 rounds, 16 bytes) |
+| `yubico:oath-commands` | §Set Password, §Validate | the same commands; its key length differs (see "Open questions from the reading") |
+| `fido:ctap-2.3` (`3bdbce1ba4ec`) | §6.4, §6.5.1, §6.5.4 to §6.5.8, §6.8 to §6.8.4, §6.13, §8, §8.2, §11.2.4 | `PIN` rules, `authenticatorClientPIN`, both `PIN/UV` auth protocols, permissions, credential management and its preview, canonical `CBOR`, status codes, packets |
+| `gnupg:openpgp-card` (`2d2652a2bd69`) | §4.3.2 | the `KDF` object, which salt is whose, its worked example |
+| `RFC 4880` (obsoleted by `RFC 9580`; the card specification names 4880) | §3.7.1.3 | iterated and salted `S2K`: a count of octets, and both salt and password hashed once in any case |
+| `RFC 8018` | Appendix A.2 | `HMAC-SHA-1` as the default `PRF` of `PBKDF2` |
+
+Known answers in the tests: `RFC 2202` §3 case 2 and `RFC 4231` §4.3 (`HMAC`), `RFC 6070` §2 (`PBKDF2`), `RFC 5869`
+A.1 (`HKDF`), `RFC 5903` §8.1 (`ECDH` on `P-256`), `nist:sp800-38a§F.2.5` (`AES-256-CBC`) and the example of
+`gnupg:openpgp-card` §4.3.2 (`S2K`). The expected command bytes of the whole flows were computed with Python's
+`hashlib` and `cryptography` libraries from the `RFC 5903` keys.
+
+Choices and inferences:
+
+- **`OATH` `PBKDF2` uses `HMAC-SHA-1`.** The page names no `PRF`. If that is wrong, `VALIDATE` fails and nothing else
+  is sent; a password set by `ybkit` would not be accepted by other software.
+- **`OATH` algorithm.** `VALIDATE` uses the one `SELECT` names, `HMAC-SHA1` when it names none. `SET CODE` stores
+  `HMAC-SHA1` (`0x01`), as the manual's example does.
+- **`OATH` wrong password.** The `VALIDATE` tables list no status word for it and no page read gives a try counter, so
+  none is shown; any answer but `9000` ends the command.
+- **`OATH` removal** sends `73 00`, unverified as before.
+- **`FIDO` `PIN` text** is held to printable `ASCII`. §6.5.1 wants Unicode normalization form C, which would need
+  another crate; unnormalized text could cost a try or set a `PIN` no other program can reproduce.
+- **`getPINRetries`** carries only the sub-command, as §6.5.5.2 lists it. A `CTAP` 2.0 key that insists on the
+  protocol number would refuse it, which costs no try.
+- **Protocol two** is taken whenever offered, not the first listed (§6.5.5.4 says "SHOULD" only without a preference).
+- **Token for listing** is asked with the `cm` permission alone. The preview command (`0x41`) is used with
+  `getPinToken` when `credMgmt` with `pinUvAuthToken` is not offered; §6.13 points to a prototype document that was
+  not read, so that it takes the same sub-commands and bytes as `0x0A` is an inference.
+- **`KDF` count** above 65 011 712 octets, the most `RFC 4880` can code, is refused.
+- **Nothing here was run against a key.** Every test uses a fake card or `HID` device.
+
 ## Reading log
 
 | Date | What | Result |
@@ -490,3 +531,4 @@ Choices and inferences:
 | 2026-12-27 | `u2f-commands`, Table 1 of "Get device info" | tag `0x0f` named (inferred for the `FIDO` read); `0x10`, `0x20`, `0x21` not listed there |
 | 2026-12-29 | the sections of "PIN changes and resets from the command line" | `PIN` and reset subcommands built over fake devices |
 | 2026-12-29 | the sections of "Read-only commands"; the `ykman` documentation pages for `docs/ykman-parity.md` | read-only subcommands built over fake devices |
+| 2026-12-29 | the sections of "Cryptography for the command line" | `OATH` password, `FIDO` `PIN` and credential list, `OpenPGP` `KDF` built over fake devices |

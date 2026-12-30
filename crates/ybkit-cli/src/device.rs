@@ -54,26 +54,31 @@ pub fn reset(device: &mut (impl Read + Write), nonce: [u8; NONCE_LENGTH]) -> Res
         .ok_or_else(|| format!("an empty answer. {unknown}"))
 }
 
-/// Ask for a channel, then send `authenticatorGetInfo`, once. Returns the answer: the `CTAP` status
-/// byte and, on success, `CBOR`.
-pub fn get_info(
+/// Ask for a channel for `CTAP2` commands; a device that takes none gets nothing more.
+pub fn open_cbor(
     device: &mut (impl Read + Write),
     nonce: [u8; NONCE_LENGTH],
-) -> Result<Vec<u8>, String> {
+) -> Result<u32, String> {
     let (channel, capabilities) = open_channel(device, nonce)?;
     if capabilities & ctaphid::CAPABILITY_CBOR == 0 {
         return Err(
             "this device does not take CTAP2 commands; only CTAPHID_INIT was sent".to_owned(),
         );
     }
-    send(
-        device,
-        channel,
-        ctaphid::CBOR,
-        &[ctaphid::AUTHENTICATOR_GET_INFO],
-    )?;
+    Ok(channel)
+}
+
+/// Send one `CTAP2` request (the command byte and its `CBOR`) on `channel`, once. Returns the
+/// answer: the `CTAP` status byte and, on success, `CBOR`. The clock ends a wait, not a count of
+/// keepalives.
+pub fn cbor(
+    device: &mut (impl Read + Write),
+    channel: u32,
+    request: &[u8],
+) -> Result<Vec<u8>, String> {
+    send(device, channel, ctaphid::CBOR, request)?;
     let mut answer = Answer::new(channel, ctaphid::CBOR);
-    receive(device, &mut answer, PACKET_LIMIT)
+    receive(device, &mut answer, WAITING_LIMIT)
 }
 
 /// The channel the device gives, and its capability flags.
@@ -92,14 +97,16 @@ fn open_channel(
     }
 }
 
-/// Write one packet as a `HID` output report: the report number, zero, then the packet.
+/// Write each packet as a `HID` output report: the report number, zero, then the packet.
 fn send(device: &mut impl Write, channel: u32, command: u8, data: &[u8]) -> Result<(), String> {
-    let packet = ctaphid::request(channel, command, data).map_err(|e| e.to_string())?;
-    let mut report = [0; PACKET_LENGTH + 1];
-    report[1..].copy_from_slice(&packet);
-    device
-        .write_all(&report)
-        .map_err(|error| format!("cannot write to the device: {error}"))
+    for packet in ctaphid::packets(channel, command, data).map_err(|e| e.to_string())? {
+        let mut report = [0; PACKET_LENGTH + 1];
+        report[1..].copy_from_slice(&packet);
+        device
+            .write_all(&report)
+            .map_err(|error| format!("cannot write to the device: {error}"))?;
+    }
+    Ok(())
 }
 
 fn receive(device: &mut impl Read, answer: &mut Answer, limit: usize) -> Result<Vec<u8>, String> {

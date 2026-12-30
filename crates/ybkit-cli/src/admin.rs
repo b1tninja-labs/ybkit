@@ -1,6 +1,7 @@
-//! The command lines that work through [`Host`]. The reads (`info`, `list`, `code`) send no `PIN` and
-//! change nothing. Each command that changes a `PIN` or erases an application sends one thing it was
-//! written for.
+//! The command lines that work through [`Host`]. The reads (`info`, `list`, `code`) change nothing;
+//! they send a password only to a protected `OATH` application, and `fido credentials list` sends
+//! the `FIDO` `PIN`. Each command that changes a `PIN` or password or erases an application sends one
+//! thing it was written for.
 //!
 //! For those the order is always: read the command line, ask for the confirmation word, ask for the `PIN`s
 //! and check them, and only then open the reader or device named. A failed step is reported and
@@ -8,8 +9,10 @@
 
 use std::io::{Read, Write};
 
+use zeroize::Zeroizing;
+
 use crate::pcsc::Transmit;
-use crate::{device, fido, info, openpgp, piv};
+use crate::{device, fido, info, oath, openpgp, piv};
 
 /// The lines of the usage text for these commands.
 pub const USAGE: &str = "  ybkit readers
@@ -31,8 +34,13 @@ pub const USAGE: &str = "  ybkit readers
   ybkit piv reset       --reader <name>            (erases the PIV application)
   ybkit oath reset      --reader <name>            (erases the OATH application)
   ybkit fido reset      --device <HID path or Windows instance id>   (erases FIDO)
+  ybkit oath access change          --reader <name>   (set or change the password)
+  ybkit oath access change --clear  --reader <name>   (remove the password)
+  ybkit fido access change-pin      --device <HID path or Windows instance id>
+  ybkit fido credentials list       --device <HID path or Windows instance id>
 
-The reader or device must be named. PINs are read from standard input, never from the command line.";
+The reader or device must be named. PINs and passwords are read from standard input, never from the
+command line.";
 
 /// What these commands need from the world, so that a test can stand in for all of it.
 pub trait Host {
@@ -56,6 +64,8 @@ pub trait Host {
     fn now(&self) -> u64;
     /// Open the `HID` device at `path` for an exchange that may wait for a touch.
     fn open_hid(&mut self, path: &str) -> Result<Self::Hid, String>;
+    /// Fill `buffer` from the operating system's random source.
+    fn random(&mut self, buffer: &mut [u8]) -> Result<(), String>;
 }
 
 /// Carry out one of these command lines. The error for any other never repeats what was typed, in
@@ -87,6 +97,18 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
         ["fido", "info", "--device", name] if !name.is_empty() => {
             fido::info(&device::path(name), host)
         }
+        ["oath", "access", "change", "--reader", reader] if !reader.is_empty() => {
+            oath::change(reader, host)
+        }
+        ["oath", "access", "change", "--clear", "--reader", reader] if !reader.is_empty() => {
+            oath::clear(reader, host)
+        }
+        ["fido", "access", "change-pin", "--device", name] if !name.is_empty() => {
+            fido::change_pin(&device::path(name), name, host)
+        }
+        ["fido", "credentials", "list", "--device", name] if !name.is_empty() => {
+            fido::credentials(&device::path(name), host)
+        }
         ["openpgp", action, "--reader", reader] if !reader.is_empty() => {
             let action = openpgp::Action::parse(action).ok_or_else(usage)?;
             openpgp::run(action, reader, host)
@@ -115,13 +137,14 @@ pub fn confirm(host: &mut impl Host, word: &str, loss: &str) -> Result<(), Strin
     }
 }
 
-/// Ask for one secret. It is never echoed back, logged or put in a message.
-pub fn ask(host: &mut impl Host, what: &str) -> Result<String, String> {
+/// Ask for one secret. It is never echoed back, logged or put in a message, and is wiped when
+/// dropped.
+pub fn ask(host: &mut impl Host, what: &str) -> Result<Zeroizing<String>, String> {
     if host.input_visible() {
         host.say("warning: what you type next is VISIBLE on the screen");
     }
     host.say(&format!("{what}:"));
-    host.read_line()
+    host.read_line().map(Zeroizing::new)
 }
 
 /// Ask for a new secret twice.
@@ -129,10 +152,10 @@ pub fn ask_new(
     host: &mut impl Host,
     what: &str,
     check: impl Fn(&str) -> Result<(), String>,
-) -> Result<String, String> {
+) -> Result<Zeroizing<String>, String> {
     let first = ask(host, &format!("New {what}"))?;
     check(&first)?;
-    if ask(host, &format!("New {what} again"))? == first {
+    if *ask(host, &format!("New {what} again"))? == *first {
         Ok(first)
     } else {
         Err(format!("the two new {what}s differ; nothing was sent"))

@@ -76,3 +76,35 @@ fn an_init_answer_gives_the_channel_only_for_its_own_nonce() {
         Err(HidError::ShortInit(16))
     );
 }
+
+#[test]
+fn a_long_request_is_split_into_numbered_packets() {
+    let data: Vec<u8> = (0..=199).collect();
+    let packets = ctaphid::packets(0x0102_0304, ctaphid::CBOR, &data).unwrap();
+    assert_eq!(packets.len(), 4);
+    assert_eq!(packets[0][..7], [1, 2, 3, 4, 0x90, 0, 200]);
+    assert_eq!(packets[0][7..], data[..57]);
+    for (sequence, part) in [(0, 57..116), (1, 116..175)] {
+        let packet = &packets[usize::from(sequence) + 1];
+        assert_eq!(packet[..5], [1, 2, 3, 4, sequence]);
+        assert_eq!(packet[5..], data[part]);
+    }
+    assert_eq!(packets[3][..5], [1, 2, 3, 4, 2]);
+    assert_eq!(packets[3][5..30], data[175..]);
+    assert!(packets[3][30..].iter().all(|&byte| byte == 0));
+    // A short request is the one packet that `request` makes.
+    assert_eq!(
+        ctaphid::packets(1, ctaphid::CBOR, &[4]).unwrap(),
+        [ctaphid::request(1, ctaphid::CBOR, &[4]).unwrap()]
+    );
+    assert_eq!(
+        ctaphid::packets(1, ctaphid::CBOR, &[0; ctaphid::MESSAGE_LIMIT])
+            .unwrap()
+            .len(),
+        129
+    );
+    assert_eq!(
+        ctaphid::packets(1, ctaphid::CBOR, &[0; ctaphid::MESSAGE_LIMIT + 1]),
+        Err(HidError::TooLong(7610))
+    );
+}

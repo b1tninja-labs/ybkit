@@ -1,5 +1,6 @@
 //! The reads over `CCID`: device information, `PIV`, `OATH` and `OTP`. None sends a `PIN`, a
-//! management key or anything that writes.
+//! management key or anything that writes; a protected `OATH` application is unlocked with its
+//! password first.
 
 use std::fmt::Write as _;
 use std::num::NonZeroU64;
@@ -13,6 +14,7 @@ use ybkit::piv::{self, command, response as piv_response};
 use ybkit::{oath, otp};
 
 use crate::admin::{Host, apdu, exchange, select};
+use crate::oath::{select as select_oath, unlocked};
 use crate::pcsc::Transmit;
 use crate::report;
 
@@ -268,31 +270,6 @@ fn describe_metadata(metadata: &piv_response::Metadata) -> String {
     parts.join("; ")
 }
 
-/// Select the `OATH` applet and read what it says of itself (`ykoath§SELECT INSTRUCTION`).
-fn select_oath(card: &mut dyn Transmit) -> Result<response::Selected, String> {
-    let open = apdu(&oath::command::select(), false)?;
-    match exchange(card, &open, "SELECT OATH")? {
-        (data, 0x9000) => {
-            response::parse_select(&data).map_err(|error| format!("SELECT OATH: {error}"))
-        }
-        (_, status) => Err(format!(
-            "SELECT OATH: the card answered {status:04X}; nothing else was sent"
-        )),
-    }
-}
-
-/// A challenge in the answer to `SELECT` says a password is set.
-fn open_oath(card: &mut dyn Transmit) -> Result<(), String> {
-    if select_oath(card)?.challenge.is_some() {
-        return Err(
-            "the OATH application has a password, which ybkit does not support; nothing else was \
-             sent"
-                .to_owned(),
-        );
-    }
-    Ok(())
-}
-
 /// What `SELECT` alone says.
 pub fn oath(reader: &str, host: &mut impl Host) -> Result<String, String> {
     host.with_card(reader, &mut |card| {
@@ -302,7 +279,7 @@ pub fn oath(reader: &str, host: &mut impl Host) -> Result<String, String> {
             "OATH version: {}\npassword: {}",
             version.join("."),
             if selected.challenge.is_some() {
-                "set (ybkit cannot unlock it)"
+                "set"
             } else {
                 "not set"
             }
@@ -324,8 +301,7 @@ fn list(card: &mut dyn Transmit) -> Result<Vec<Listed>, String> {
 
 /// `LIST` (`ykoath§LIST INSTRUCTION`).
 pub fn oath_list(reader: &str, host: &mut impl Host) -> Result<String, String> {
-    host.with_card(reader, &mut |card| {
-        open_oath(card)?;
+    unlocked(reader, host, |card, _| {
         let listed = list(card)?;
         if listed.is_empty() {
             return Ok("no OATH account".to_owned());
@@ -362,15 +338,13 @@ fn period(name: &[u8]) -> Option<NonZeroU64> {
 /// ALL INSTRUCTION`). Those it did calculate are time-based, so one whose name gives another period
 /// is calculated again with `CALCULATE` (`yubico:oath-commands§Calculate All`).
 pub fn oath_code(reader: &str, host: &mut impl Host) -> Result<String, String> {
-    let now = host.now();
     let default = NonZeroU64::new(DEFAULT_PERIOD).ok_or("no default period")?;
-    let challenge = oath::command::time_step(now, default);
-    let request = oath::command::calculate_all(&challenge, Form::Truncated)
-        .map_err(|error| error.to_string())?;
-    let request = apdu(&request, false)?;
-    let more = apdu(&oath::command::send_remaining(), false)?;
-    host.with_card(reader, &mut |card| {
-        open_oath(card)?;
+    let more = apdu(&ybkit::oath::command::send_remaining(), false)?;
+    unlocked(reader, host, |card, now| {
+        let challenge = oath::command::time_step(now, default);
+        let request = oath::command::calculate_all(&challenge, Form::Truncated)
+            .map_err(|error| error.to_string())?;
+        let request = apdu(&request, false)?;
         let data = expect(card, &request, &more, "OATH calculate all")?;
         let all = response::parse_calculate_all(&data)
             .map_err(|error| format!("OATH calculate all: {error}"))?;

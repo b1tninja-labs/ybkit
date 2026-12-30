@@ -34,13 +34,15 @@ impl Transmit for FakeCard {
     }
 }
 
-/// A `HID` device: answers `CTAPHID_INIT` with the capabilities given, then one `CTAPHID_CBOR`
-/// with keepalives and the status given, or with `cbor` if that is set.
+/// A `HID` device: answers `CTAPHID_INIT` with the capabilities given, then each `CTAPHID_CBOR`
+/// request with the next reply, or with keepalives and the status given when there is none.
 struct FakeHid {
     log: Log,
     capabilities: u8,
     status: u8,
-    cbor: Vec<u8>,
+    replies: VecDeque<Vec<u8>>,
+    /// The length a request announced and what of it has arrived.
+    request: (usize, usize),
     reports: VecDeque<[u8; 64]>,
 }
 
@@ -57,26 +59,27 @@ impl Read for FakeHid {
 impl Write for FakeHid {
     fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
         self.log.borrow_mut().push(Event::Sent(buffer.to_vec()));
-        if buffer[5] == 0x86 {
+        let packet = &buffer[1..];
+        if packet[4] == 0x86 {
             let mut init = [0; 64];
             init[..7].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x86, 0, 17]);
-            init[7..15].copy_from_slice(&buffer[8..16]);
+            init[7..15].copy_from_slice(&packet[7..15]);
             init[15..19].copy_from_slice(&[0, 0, 0, 3]);
             init[7 + 16] = self.capabilities;
             self.reports.push_back(init);
-        } else if !self.cbor.is_empty() {
-            let mut packet = [0; 64];
-            packet[..5].copy_from_slice(&[0, 0, 0, 3, 0x90]);
-            packet[5..7].copy_from_slice(&u16::try_from(self.cbor.len()).unwrap().to_be_bytes());
-            let (first, rest) = self.cbor.split_at(self.cbor.len().min(57));
-            packet[7..7 + first.len()].copy_from_slice(first);
-            self.reports.push_back(packet);
-            for (sequence, part) in (0_u8..).zip(rest.chunks(59)) {
-                let mut packet = [0; 64];
-                packet[..5].copy_from_slice(&[0, 0, 0, 3, sequence]);
-                packet[5..5 + part.len()].copy_from_slice(part);
-                self.reports.push_back(packet);
-            }
+            return Ok(buffer.len());
+        }
+        if packet[4] & 0x80 == 0 {
+            self.request.1 += 59;
+        } else {
+            self.request = (usize::from(u16::from_be_bytes([packet[5], packet[6]])), 57);
+        }
+        if self.request.1 < self.request.0 {
+            return Ok(buffer.len());
+        }
+        if let Some(reply) = self.replies.pop_front() {
+            self.reports
+                .extend(ybkit::ctaphid::packets(3, 0x90, &reply).unwrap());
         } else {
             // Many keepalives first, more than a read without a touch would pass over.
             let mut keepalive = [0; 64];
@@ -103,7 +106,9 @@ struct Fake {
     visible: bool,
     capabilities: u8,
     status: u8,
-    cbor: Vec<u8>,
+    replies: VecDeque<Vec<u8>>,
+    /// What the random source gives, draw by draw.
+    random: VecDeque<Vec<u8>>,
 }
 
 impl Host for Fake {
@@ -138,7 +143,9 @@ impl Host for Fake {
             log: Rc::clone(&self.log),
             answers: std::mem::take(&mut self.answers),
         };
-        session(&mut card)
+        let result = session(&mut card);
+        self.answers = card.answers;
+        result
     }
 
     fn now(&self) -> u64 {
@@ -151,9 +158,17 @@ impl Host for Fake {
             log: Rc::clone(&self.log),
             capabilities: self.capabilities,
             status: self.status,
-            cbor: self.cbor.clone(),
+            replies: std::mem::take(&mut self.replies),
+            request: (0, 0),
             reports: VecDeque::new(),
         })
+    }
+
+    fn random(&mut self, buffer: &mut [u8]) -> Result<(), String> {
+        let draw = self.random.pop_front().expect("an unexpected random draw");
+        assert_eq!(draw.len(), buffer.len(), "the size of a random draw");
+        buffer.copy_from_slice(&draw);
+        Ok(())
     }
 }
 
@@ -198,6 +213,8 @@ const NOW: u64 = 60_000_000;
 
 #[path = "info_tests.rs"]
 mod info;
+#[path = "secret_tests.rs"]
+mod secrets;
 
 fn go(words: &str, fake: &mut Fake) -> Result<String, String> {
     let words: Vec<&str> = words.split(' ').collect();
@@ -349,10 +366,8 @@ fn a_failed_activation_says_to_run_the_command_again() {
 
 #[test]
 fn no_pin_is_compared_when_the_card_would_read_it_otherwise() {
-    let kdf: &[u8] = &[
-        0x81, 1, 3, 0x82, 1, 8, 0x83, 4, 0, 1, 0, 0, 0x84, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0x86, 8, 1,
-        2, 3, 4, 5, 6, 7, 8, 0x90, 0x00,
-    ];
+    // A `KDF` of an algorithm that is not the card specification's.
+    let kdf: &[u8] = &[0x81, 1, 2, 0x90, 0x00];
     let pin_block: &[u8] = &[0, 0x88, 127, 0x88, 3, 0, 3, 0x90, 0x00];
     let short: &[u8] = &[0, 8, 127, 8, 3, 0, 3, 0x90, 0x00];
     let cases: [(&str, &[&[u8]], &str); 6] = [

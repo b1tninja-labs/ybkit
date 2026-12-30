@@ -1,8 +1,9 @@
-//! A reader of one `CBOR` item (`RFC 8949` §3), as far as `CTAP2` messages use it
+//! A reader and a writer of one `CBOR` item (`RFC 8949` §3), as far as `CTAP2` messages use it
 //! (`fido:ctap-2.3§8`): definite lengths only, no tags, at most four levels of arrays and maps.
 //!
 //! Every item takes at least one byte, so what is built is bounded by the input's length. The
-//! canonical form's shortest integers and key order are not checked.
+//! canonical form's shortest integers and key order are not checked when reading; writing makes
+//! that form.
 
 /// Levels of arrays and maps (`fido:ctap-2.3§8`).
 const DEPTH: u8 = 4;
@@ -26,6 +27,95 @@ pub enum Value<'a> {
     Bool(bool),
     /// Any other simple value, or a float.
     Other,
+}
+
+impl<'a> Value<'a> {
+    /// The value under an unsigned `key` of a map.
+    pub fn member(&self, key: u64) -> Option<&Value<'a>> {
+        self.lookup(&Value::Unsigned(key))
+    }
+
+    /// The value under a text `key` of a map.
+    pub fn named(&self, key: &str) -> Option<&Value<'a>> {
+        match self {
+            Value::Map(pairs) => pairs
+                .iter()
+                .find(|(seen, _)| matches!(seen, Value::Text(text) if *text == key))
+                .map(|(_, value)| value),
+            _ => None,
+        }
+    }
+
+    /// The value under `key` of a map.
+    pub fn lookup(&self, key: &Value<'_>) -> Option<&Value<'a>> {
+        match self {
+            Value::Map(pairs) => pairs
+                .iter()
+                .find(|(seen, _)| seen == key)
+                .map(|(_, value)| value),
+            _ => None,
+        }
+    }
+}
+
+/// Write `value` in the `CTAP2` canonical form (`fido:ctap-2.3§8`): shortest heads, definite
+/// lengths, map keys sorted by major type, then length, then bytes. [`Value::Other`], which is
+/// never built here, is written as null.
+pub fn encode(value: &Value<'_>) -> Vec<u8> {
+    let mut out = Vec::new();
+    write(value, &mut out);
+    out
+}
+
+fn head(major: u8, argument: u64, out: &mut Vec<u8>) {
+    let bytes = argument.to_be_bytes();
+    let (additional, length) = match argument {
+        0..=23 => (bytes[7], 0),
+        24..=0xff => (24, 1),
+        0x100..=0xffff => (25, 2),
+        0x1_0000..=0xffff_ffff => (26, 4),
+        _ => (27, 8),
+    };
+    out.push(major << 5 | additional);
+    out.extend_from_slice(&bytes[8 - length..]);
+}
+
+fn write(value: &Value<'_>, out: &mut Vec<u8>) {
+    let length = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+    match value {
+        Value::Unsigned(n) => head(0, *n, out),
+        Value::Negative(n) => head(1, *n, out),
+        Value::Bytes(bytes) => {
+            head(2, length(bytes.len()), out);
+            out.extend_from_slice(bytes);
+        }
+        Value::Text(text) => {
+            head(3, length(text.len()), out);
+            out.extend_from_slice(text.as_bytes());
+        }
+        Value::Array(items) => {
+            head(4, length(items.len()), out);
+            for item in items {
+                write(item, out);
+            }
+        }
+        Value::Map(pairs) => {
+            head(5, length(pairs.len()), out);
+            let mut written: Vec<(Vec<u8>, &Value<'_>)> = pairs
+                .iter()
+                .map(|(key, value)| (encode(key), value))
+                .collect();
+            written.sort_by(|(left, _), (right, _)| {
+                (left[0] >> 5, left.len(), left).cmp(&(right[0] >> 5, right.len(), right))
+            });
+            for (key, value) in written {
+                out.extend(key);
+                write(value, out);
+            }
+        }
+        Value::Bool(b) => out.push(if *b { 0xf5 } else { 0xf4 }),
+        Value::Other => out.push(0xf6),
+    }
 }
 
 /// Read `data` as exactly one item.
@@ -95,7 +185,7 @@ fn item<'a>(data: &mut &'a [u8], depth: u8) -> Result<Value<'a>, &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Value, parse};
+    use super::{Value, encode, parse};
 
     #[test]
     fn the_shapes_of_a_get_info_answer_are_read() {
@@ -113,6 +203,37 @@ mod tests {
             ]))
         );
         assert_eq!(parse(&[0x39, 0x01, 0x00]), Ok(Value::Negative(256)));
+    }
+
+    #[test]
+    fn writing_is_canonical() {
+        for (number, bytes) in [
+            (0, &[0x00][..]),
+            (23, &[0x17]),
+            (24, &[0x18, 24]),
+            (255, &[0x18, 0xff]),
+            (256, &[0x19, 1, 0]),
+            (65_535, &[0x19, 0xff, 0xff]),
+            (65_536, &[0x1a, 0, 1, 0, 0]),
+            (4_294_967_296, &[0x1b, 0, 0, 0, 1, 0, 0, 0, 0]),
+        ] {
+            assert_eq!(encode(&Value::Unsigned(number)), bytes, "{number}");
+        }
+        // Keys given out of order: unsigned before negative before text, shorter text first.
+        let map = Value::Map(vec![
+            (Value::Text("aa"), Value::Bool(false)),
+            (Value::Negative(1), Value::Bytes(&[9])),
+            (Value::Text("b"), Value::Bool(true)),
+            (Value::Negative(0), Value::Text("t")),
+            (Value::Unsigned(24), Value::Array(vec![Value::Unsigned(1)])),
+            (Value::Unsigned(3), Value::Negative(24)),
+        ]);
+        let written = [
+            0xa6, 0x03, 0x38, 24, 0x18, 24, 0x81, 1, 0x20, 0x61, b't', 0x21, 0x41, 9, 0x61, b'b',
+            0xf5, 0x62, b'a', b'a', 0xf4,
+        ];
+        assert_eq!(encode(&map), written);
+        assert_eq!(encode(&parse(&written).unwrap()), written);
     }
 
     #[test]

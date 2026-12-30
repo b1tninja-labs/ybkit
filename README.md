@@ -3,7 +3,7 @@
 YubiKey device protocols (management, OTP, OATH, PIV management, FIDO) as typed, I/O-free Rust crates, built from Yubico's published documentation
 
 Status: protocols as typed values with gaps (`ROADMAP.md`), and a command that reads a device, changes and unblocks
-PINs and resets applications. `docs/ykman-parity.md` sets it beside Yubico's `ykman`.
+PINs and passwords, lists `FIDO` credentials and resets applications. `docs/ykman-parity.md` sets it beside Yubico's `ykman`.
 
 ## Use
 
@@ -28,8 +28,24 @@ On Linux the device is the key's `/dev/hidrawN`.
     ybkit otp info --reader <name>
     ybkit fido info --device <path or Windows instance id>
 
-None sends a PIN or writes a setting. `oath accounts code` computes TOTP codes only, skips accounts that need a touch,
-and cannot unlock a password-protected application. These have been tested against fake devices only.
+None writes a setting. `oath accounts code` computes TOTP codes only and skips accounts that need a touch. When the
+OATH application has a password, `list` and `code` ask for it. `fido info` shows the PIN tries left. These have been
+tested against fake devices only.
+
+## Passwords, the FIDO PIN and credentials
+
+    ybkit oath access change [--clear] --reader <name>
+    ybkit fido access change-pin --device <path or Windows instance id>
+    ybkit fido credentials list  --device <path or Windows instance id>
+
+`oath access change` sets or changes the OATH password, or removes it with `--clear`. A forgotten password cannot be
+recovered without erasing the application. `fido access change-pin` sets the PIN when none is set (only a reset removes
+it again) and changes it otherwise. `fido credentials list` shows the discoverable credentials and changes nothing.
+The FIDO commands show the PIN tries left before asking, send the PIN once and never retry. A FIDO PIN must be
+printable ASCII here.
+
+The cryptography comes from the `RustCrypto` crates and is in `ybkit-cli` alone; the library `ybkit` has no
+dependencies.
 
 ## PINs and resets
 
@@ -41,14 +57,15 @@ and cannot unlock a password-protected application. These have been tested again
 
 The reader or device is always named. PINs are read from standard input, one per line, and **are visible as you type
 them**. A reset asks for a word first (`ERASE-OPENPGP`, `ERASE-PIV`, `ERASE-OATH`, `ERASE-FIDO`) and cannot be undone.
+On an OpenPGP card set to derived (KDF) PINs, the derived value is computed and sent.
 `ybkit` never retries a failed step and never blocks a PIN for you:
 
 - `piv reset` works only when the PIN and the PUK are both blocked already.
 - `openpgp reset` needs the admin PIN unless it is already blocked.
 - `fido reset` must reach the key within 10 seconds of plugging it in, and needs a touch.
 
-These have been tested against fake devices only, never against a key. Not built: PIN blocks and derived (KDF) OpenPGP
-PINs, a PIV PUK shorter than eight characters, the FIDO PIN and the OATH access code (both need cryptography).
+These have been tested against fake devices only, never against a key. Not built: OpenPGP PIN blocks and a PIV PUK
+shorter than eight characters.
 
 Building needs the PC/SC library: on Debian, `libpcsclite-dev`; Windows has it.
 
