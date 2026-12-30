@@ -280,9 +280,20 @@ fn write(
     config.key.zeroize();
     config.uid.zeroize();
     config.access_code.zeroize();
-    let done = send_write(reader, &request, host);
+    let mut sent = false;
+    let done = send_write(reader, &request, host, &mut sent);
     request.data.zeroize();
-    let done = done?;
+    let done = done.map_err(|error| {
+        if sent && !generated.is_empty() {
+            format!(
+                "{error}\nUNCONFIRMED: slot {number} may hold what was generated. Keep it until you \
+                 know which the slot holds:\n{}",
+                generated.join("\n")
+            )
+        } else {
+            error
+        }
+    })?;
     let mut lines = vec![format!("OTP slot {number} is written ({done})")];
     lines.extend(generated);
     Ok(lines.join("\n"))
@@ -308,14 +319,21 @@ fn status((data, word): (Vec<u8>, u16), what: &str) -> Result<Status, String> {
 }
 
 /// Send one configuration. Success is `9000` and a new configuration sequence number
-/// (`yubico:otp-commands§Status structure`).
-fn send_write(reader: &str, request: &Command, host: &mut impl Host) -> Result<String, String> {
+/// (`yubico:otp-commands§Status structure`). `sent` is set once the write is on its way: from then
+/// on a failure does not say that the slot is unchanged.
+fn send_write(
+    reader: &str,
+    request: &Command,
+    host: &mut impl Host,
+    sent: &mut bool,
+) -> Result<String, String> {
     let read = apdu(&read_status(), false)?;
     host.with_card(reader, &mut |card| {
         select_otp(card)?;
         let before = exchange(card, &read, "read OTP status")?;
         let before = status(before, "read OTP status")?.sequence;
         let what = "write the OTP slot";
+        *sent = true;
         let after = exchange_secret(card, request.clone(), what)
             .and_then(|answer| status(answer, what))
             .map_err(|error| {

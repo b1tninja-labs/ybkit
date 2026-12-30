@@ -169,6 +169,42 @@ fn generated_secrets_are_the_ones_written_and_shown() {
 }
 
 #[test]
+fn what_was_generated_is_not_lost_when_the_write_cannot_be_confirmed() {
+    let secret: Vec<u8> = (0x21..=0x34).collect();
+    // No answer at all, an odd one, an unchanged sequence number, a refusal.
+    for last in [
+        None,
+        Some(&[1, 0x90, 0x00][..]),
+        Some(BEFORE),
+        Some(&[0x69, 0x82]),
+    ] {
+        let answers: Vec<&[u8]> = [OK, BEFORE].into_iter().chain(last).collect();
+        let mut host = Fake::new(&["OVERWRITE-SLOT-1"], &answers);
+        host.random.push_back(secret.clone());
+        let args = ["otp", "chalresp", "1", "--generate", "--reader", "r"];
+        let error = run(&args, &mut host).unwrap_err();
+        assert!(error.contains("UNCONFIRMED"), "{error}");
+        assert!(error.contains(&hex(&secret)), "{error}");
+
+        let mut host = Fake::new(&["OVERWRITE-SLOT-2"], &answers);
+        host.random.extend([vec![0x5a; 6], vec![0xc3; 16]]);
+        let args = "otp yubiotp 2 --public-id cc --generate-private-id --generate-key --reader r";
+        let args: Vec<&str> = args.split(' ').collect();
+        let error = run(&args, &mut host).unwrap_err();
+        assert!(
+            error.contains(&"5a".repeat(6)) && error.contains(&"c3".repeat(16)),
+            "{error}"
+        );
+    }
+    // Nothing was written, so nothing is shown.
+    let mut host = Fake::new(&["OVERWRITE-SLOT-1"], &[OK, &[0x6d, 0x00]]);
+    host.random.push_back(secret.clone());
+    let args = ["otp", "chalresp", "1", "--generate", "--reader", "r"];
+    let error = run(&args, &mut host).unwrap_err();
+    assert!(!error.contains(&hex(&secret)), "{error}");
+}
+
+#[test]
 fn a_refused_line_sends_nothing() {
     let chalresp: &[&str] = &["chalresp", "1", "--reader", "r"];
     let locked: &[&str] = &["hotp", "1", "--new-access-code", "--reader", "r"];
