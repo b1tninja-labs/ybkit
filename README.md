@@ -3,7 +3,7 @@
 YubiKey device protocols (management, OTP, OATH, PIV management, FIDO) as typed, I/O-free Rust crates, built from Yubico's published documentation
 
 Status: protocols as typed values with gaps (`ROADMAP.md`), and a command that reads a device, changes and unblocks
-PINs and passwords, lists `FIDO` credentials, resets applications and writes OTP slots.
+PINs and passwords, lists `FIDO` credentials, resets applications, writes OTP slots and manages PIV keys and certificates.
 `docs/ykman-parity.md` sets it beside Yubico's `ykman`.
 
 ## Use
@@ -124,6 +124,27 @@ are read from standard input; `oath accounts add --generate` makes a secret inst
 configuration only through them. When the OATH application has
 a password, the account commands ask for it. `config nfc` and `otpauth://` input are not supported. Tested
 against fake devices only.
+
+## PIV keys and certificates
+
+    ybkit piv access change-management-key [--algorithm tdes|aes128|aes192|aes256] [--generate] [--touch] --reader <name>
+    ybkit piv access set-retries <pin-tries> <puk-tries> --reader <name>
+    ybkit piv keys generate <slot> [--algorithm <name>] [--pin-policy <p>] [--touch-policy <p>] --reader <name>
+    ybkit piv keys import <slot> <file> [--pin-policy <p>] [--touch-policy <p>] --reader <name>
+    ybkit piv keys info|export|attest|delete <slot> --reader <name>
+    ybkit piv keys move <from> <to> --reader <name>
+    ybkit piv certificates export|delete <slot> --reader <name>
+    ybkit piv certificates import <slot> <file> --reader <name>
+    ybkit piv certificates generate <slot> [<public-key-file>] --subject CN=<name> [--valid-days <n>] --reader <name>
+    ybkit piv certificates request <slot> [<public-key-file>] --subject CN=<name> --reader <name>
+    ybkit piv objects export <name-or-tag> [<new-file>] --reader <name>
+    ybkit piv objects import <name-or-tag> <file> --reader <name>
+
+Each command that writes asks for a word first, then for the management key (hexadecimal, or `default`) on standard
+input, **visible as you type**. Importing and generating overwrite what a slot holds. `set-retries` also puts the PIN
+and PUK back to their defaults. The attestation key and certificate in `f9` cannot be restored once replaced. A
+generated management key is printed before it is set: keep it. Some bytes are inferred, among them the `AES` form of
+`change-management-key` (`docs/sources.md`, "PIV management from the command line"). Tested against fake devices only.
 
 ## Develop
 

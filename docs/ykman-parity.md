@@ -123,26 +123,27 @@ Over `CCID` only: no served page gives the `HID` report framing. `yubico:otp-con
 
 ## PIV
 
-Writes to PIV need the management key to authenticate, which needs a cipher.
+Writes to PIV authenticate the management key first (`Triple-DES` or `AES`). Tested against fake devices only. The
+inferred bytes are listed in `docs/sources.md`, "PIV management from the command line".
 
 | `ykman` | `ybkit` | Status | Note |
 |---|---|---|---|
 | `piv info` | `piv info --reader` | done | version, serial, PIN, PUK, management key and occupied slots; no certificate, CHUID or CCC; tries need 5.3 |
 | `piv reset` | `piv reset --reader` | done | only when PIN and PUK are blocked already |
 | `piv access change-pin`, `change-puk`, `unblock-pin` | the same words | done | a PUK is exactly 8 characters |
-| `piv access change-management-key` (`--generate`, `--protect`, `--touch`) | | needs cryptography | `Triple-DES` data built; `AES` also needs a specification; `--protect` is not built |
-| `piv access set-retries` | | needs cryptography | `set_pin_retries` is built |
-| `piv keys info` | `piv info` | done | |
-| `piv keys generate` | | needs cryptography | standard `GENERATE` belongs to `cardkit`; `Ed25519` and `X25519` are not listed by the served pages |
-| `piv keys import` (`--pin-policy`, `--touch-policy`) | | needs cryptography | `import_key` is built |
-| `piv keys move`, `delete` | | needs cryptography | `move_key` and `delete_key` are built |
-| `piv keys attest` | | library only | |
-| `piv keys export` (`--verify`) | | not built | `GET METADATA` gives the public key from 5.3; PEM, and verifying, are not built |
-| `piv certificates export` | | not built | standard `GET DATA` |
-| `piv certificates generate`, `import`, `delete` | | needs cryptography | |
-| `piv certificates request` | | needs cryptography | a signature by the key, after the PIN |
-| `piv objects export` | | not built | some objects need the PIN |
-| `piv objects import`, `generate` | | needs cryptography | |
+| `piv access change-management-key` (`--generate`, `--touch`) | the same words | done | the `AES` form of the command is inferred; no `--protect` |
+| `piv access set-retries` | the same words | done | puts the PIN and PUK back to their defaults |
+| `piv keys info` | `piv keys info` | done | one slot; needs 5.3 |
+| `piv keys generate` (`--pin-policy`, `--touch-policy`) | the same words | done | RSA 1024 to 4096, P-256, P-384; no `Ed25519` or `X25519`; the policy tags in `GENERATE` are inferred |
+| `piv keys import` (`--pin-policy`, `--touch-policy`) | the same words | done | unencrypted files only; value widths are inferred |
+| `piv keys move`, `delete` | the same words | done | need 5.7 |
+| `piv keys attest` | the same words | done | the certificate is printed, not checked |
+| `piv keys export` (`--verify`) | `piv keys export` | done | from 5.3; no `--verify` |
+| `piv certificates export` | the same words | done | compressed certificates are not read |
+| `piv certificates import`, `delete` | the same words | done | the CHUID is not updated; the form of a deletion is inferred |
+| `piv certificates generate`, `request` | the same words | done | version 1, no extensions; SHA-256, or SHA-384 for P-384; the signature is not verified |
+| `piv objects export`, `import` | the same words | done | `export` of a PIN-protected object needs a new file |
+| `piv objects generate` | | needs a specification | the served pages do not give the encoding of the CHUID's FASC-N or fix the CCC's contents |
 
 ## YubiHSM Auth and Security Domain
 

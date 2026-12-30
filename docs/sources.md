@@ -618,6 +618,38 @@ Choices and inferences:
   user and admin `PIN` are the section's example; those for the code were computed with Python's `hashlib`.
 - **Nothing here was run against a key.** Every test uses a fake card.
 
+## PIV management from the command line
+
+`ybkit-cli`, `src/piv_manage*`. Read 2026-12-29. Nothing here was run against a key.
+
+| Built | From |
+|---|---|
+| management key authentication, `Triple-DES` and `AES` | `yubico:piv-auth-mgmt`; `nist:sp800-73pt2-5§A.1` (the client encrypts the challenge; the `AES-128` example has 16 bytes), `§3.2.4`; `nist:sp800-78-5§6.2`; `yubico:piv-metadata` (algorithm of `9B`) |
+| `change-management-key`, `set-retries` | `yubico:piv-set-mgmt-key`, `piv-commands` ("Set management key": `AES` from 5.4.2, 16, 24 or 32 bytes, touch on 4 and 5; "Set PIN retries": management key and PIN, both reset to defaults), `piv-extensions` (`INS` values), `piv-verify` |
+| `keys generate` | `nist:sp800-73pt2-5§3.3.2` (`00 47 00 <slot>`, `AC { 80 }`, answer `7F49 { 81 82 86 }`), `sp800-78-5§6.2`, `yubico:piv-commands` (key types, overwriting) |
+| `keys import`, `attest`, `move`, `delete`, `info`, `export` | `yubico:piv-extensions`, `piv-attest`, `piv-metadata` |
+| certificates and data objects | `yubico:piv-commands` ("Get Data" tag tables, "Encoded certificate", "Put data"), `nist:sp800-73pt2-5§3.1.2`, `§3.3.1`, `sp800-73pt1-5§A` (`CertInfo`) |
+| signing | `nist:sp800-73pt2-5§3.2.4`, `§A.3`, `§A.4.1`; `yubico:piv-commands` (the block is built off the card); `RFC 8017` §9.2 |
+| certificate and request | `RFC 5280` §4.1, `RFC 2986` §4.1 and §4.2, `RFC 3279` §2.3.1, `RFC 4055` §5, `RFC 5480` §2.1, `RFC 5758` §3.2, `RFC 4514` §2.1 and §3, `nist:sp800-85a-4§8.1` (`ECDSA` signature form), `RFC 7468` §7, §13. Errata of `RFC 2986` were not checked |
+| private key files | `RFC 5958` §2, `RFC 5915` §3, `RFC 8017` §A.1.2 |
+| known answers in the tests | `nist:sp800-38a§F.1.1`, `§F.1.3`, `§F.1.5`; `nist:sp800-67r1` Appendix B.1 (withdrawn; the published Triple-DES example) |
+
+**Inferred, stated by no page read.** A key that does not take one of these forms should refuse it, but none was tried.
+
+- `SET MANAGEMENT KEY` for `AES`: `00 FF FF <FF or FE> <Lc> <alg> 9B <len> <key>`, the `Triple-DES` form with the
+  other algorithm byte and length. The library still does not build it; the command line does, in its own commit.
+- A 16 byte challenge for an `AES` key on a `YubiKey` (the standard's width; the Yubico page shows 8 bytes only).
+- Yubico's policy entries `AA` and `AB` inside `GENERATE`'s `AC` template.
+- Import: each `RSA` value half the modulus long, the `EC` scalar the width of the curve's order, both filled with zeros
+  in front; an exponent of 65537; two and three byte lengths; command chaining; the `RSA 4096` identifier `16`, which
+  `sp800-78-5` does not list and `yubico:piv-metadata` does.
+- Deleting a certificate as `PUT DATA` with an empty `53`, from "completely replaces" (`§3.3.1`).
+
+**Left out.** `objects generate` (the `CHUID`'s `FASC-N` is defined outside the served documents, and no page fixes the
+`CCC`'s contents); `--protect` (no page gives how a protected key is kept); compressed certificates; `Ed25519` and
+`X25519`; mutual authentication; encrypted key files; verifying an exported key or a signature; updating the `CHUID`
+after a certificate changes; certificate extensions.
+
 ## Reading log
 
 | Date | What | Result |
@@ -636,3 +668,4 @@ Choices and inferences:
 | 2026-12-29 | the sections of "Read-only commands"; the `ykman` documentation pages for `docs/ykman-parity.md` | read-only subcommands built over fake devices |
 | 2026-12-29 | the sections of "Cryptography for the command line" | `OATH` password, `FIDO` `PIN` and credential list, `OpenPGP` `KDF` built over fake devices |
 | 2026-12-29 | the sections of "OpenPGP writes, certificates and attestation from the command line" | reset code, signature policy, touch, attestation and certificate subcommands built over fake devices; OpenPGP `set-retries` not served |
+| 2026-12-29 | the sections of "PIV management from the command line" | `PIV` management, key, certificate and object subcommands built over fake devices |
