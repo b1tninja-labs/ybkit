@@ -488,7 +488,7 @@ owner's library, was used through its public types.
 | `fido:ctap-2.3` (`3bdbce1ba4ec`) | §6.4, §6.5.1, §6.5.4 to §6.5.8, §6.8 to §6.8.4, §6.13, §8, §8.2, §11.2.4 | `PIN` rules, `authenticatorClientPIN`, both `PIN/UV` auth protocols, permissions, credential management and its preview, canonical `CBOR`, status codes, packets |
 | `gnupg:openpgp-card` (`2d2652a2bd69`) | §4.3.2 | the `KDF` object, which salt is whose, its worked example |
 | `RFC 4880` (obsoleted by `RFC 9580`; the card specification names 4880) | §3.7.1.3 | iterated and salted `S2K`: a count of octets, and both salt and password hashed once in any case |
-| `RFC 8018` | Appendix A.2 | `HMAC-SHA-1` as the default `PRF` of `PBKDF2` |
+| `RFC 8018` | Appendix A.2 | `PBKDF2-params` gives `prf` as `DEFAULT algid-hmacWithSHA1` (its verified erratum 6156 is editorial, on the `PRF` set) |
 
 Known answers in the tests: `RFC 2202` §3 case 2 and `RFC 4231` §4.3 (`HMAC`), `RFC 6070` §2 (`PBKDF2`), `RFC 5869`
 A.1 (`HKDF`), `RFC 5903` §8.1 (`ECDH` on `P-256`), `nist:sp800-38a§F.2.5` (`AES-256-CBC`) and the example of
@@ -497,7 +497,8 @@ A.1 (`HKDF`), `RFC 5903` §8.1 (`ECDH` on `P-256`), `nist:sp800-38a§F.2.5` (`AE
 
 Choices and inferences:
 
-- **`OATH` `PBKDF2` uses `HMAC-SHA-1`.** The page names no `PRF`. If that is wrong, `VALIDATE` fails and nothing else
+- **`OATH` `PBKDF2` uses `HMAC-SHA-1`, an inference.** The `YKOATH` page names no `PRF`. `RFC 8018` §A.2 makes
+  `HMAC-SHA-1` the default of its `ASN.1` parameters, which is not a statement about `YKOATH`. If that is wrong, `VALIDATE` fails and nothing else
   is sent; a password set by `ybkit` would not be accepted by other software.
 - **`OATH` algorithm.** `VALIDATE` uses the one `SELECT` names, `HMAC-SHA1` when it names none. `SET CODE` stores
   `HMAC-SHA1` (`0x01`), as the manual's example does.

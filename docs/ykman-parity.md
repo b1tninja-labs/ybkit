@@ -55,7 +55,7 @@ A row that names two needs has both.
 |---|---|---|---|
 | `fido info` | `fido info --device` | done | `authenticatorGetInfo` as sent, and the PIN tries left when a PIN is set |
 | `fido reset` | `fido reset --device` | done | |
-| `fido access change-pin` | `fido access change-pin --device` | done | sets a PIN when none is set; printable `ASCII` only |
+| `fido access change-pin` | `fido access change-pin --device` | done | sets a PIN when none is set, after `SET-FIDO-PIN`; printable `ASCII` only |
 | `fido access change-pin --u2f` | | needs a specification | the `U2F` PIN of FIPS keys |
 | `fido access verify-pin`, `unlock`, `force-change`, `set-min-length` (`--rp-id`) | | not built | the `PIN/UV` protocols are there; `unlock`, `force-change` and `set-min-length` write, which the safety rule does not cover yet |
 | `fido config enable-ep-attestation`, `toggle-always-uv` | | not built | writes `authenticatorConfig`, which the safety rule does not cover yet |
@@ -71,8 +71,8 @@ A password-protected application is unlocked with its password, asked for on sta
 |---|---|---|---|
 | `oath info` | `oath info --reader` | done | version and whether a password is set; needs no password |
 | `oath reset` | `oath reset --reader` | done | |
-| `oath access change` | `oath access change --reader` | done | sets or changes; `--new-password` is not taken, since a password on a command line is kept in histories |
-| `oath access change --clear` | `oath access change --clear --reader` | done | the removal bytes are a reading of the page |
+| `oath access change` | `oath access change --reader` | done | asks for `SET-OATH-PASSWORD`; sets or changes; `--new-password` is not taken, since a password on a command line is kept in histories |
+| `oath access change --clear` | `oath access change --clear --reader` | done | asks for `REMOVE-OATH-PASSWORD`; the removal bytes are a reading of the page |
 | `oath access remember`, `forget`, `--remember` | | not built | needs a store on the host |
 | `oath accounts list` | `oath accounts list --reader` | done | `--oath-type` and `--period` columns and `--show-hidden` are not built |
 | `oath accounts code` | `oath accounts code --reader` | done | every TOTP account that needs no touch |

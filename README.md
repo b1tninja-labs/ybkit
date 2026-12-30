@@ -41,8 +41,10 @@ tested against fake devices only.
 `oath access change` sets or changes the OATH password, or removes it with `--clear`. A forgotten password cannot be
 recovered without erasing the application. `fido access change-pin` sets the PIN when none is set (only a reset removes
 it again) and changes it otherwise. `fido credentials list` shows the discoverable credentials and changes nothing.
-The FIDO commands show the PIN tries left before asking, send the PIN once and never retry. A FIDO PIN must be
-printable ASCII here.
+Before `oath access change` sends anything it asks for a word (`SET-OATH-PASSWORD`, or `REMOVE-OATH-PASSWORD` with
+`--clear`), and setting a first FIDO PIN asks for `SET-FIDO-PIN` before any PIN is asked for or sent. The FIDO
+commands show the PIN tries left before asking, send the PIN once and never retry. A FIDO PIN must be printable ASCII
+here.
 
 The cryptography comes from the `RustCrypto` crates and is in `ybkit-cli` alone; the library `ybkit` has no
 dependencies.

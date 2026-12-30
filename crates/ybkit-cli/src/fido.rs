@@ -346,10 +346,15 @@ pub fn change_pin(path: &str, name: &str, host: &mut impl Host) -> Result<String
         check_pin(&typed, SHORTEST_PIN)?;
         Some(typed)
     } else {
-        host.say(&format!(
-            "No FIDO PIN is set on: {name}. Once set, only a reset, which erases every credential, \
-             removes it."
-        ));
+        confirm(
+            host,
+            "SET-FIDO-PIN",
+            &format!(
+                "This sets the first FIDO PIN on: {name}. Only a reset, which erases every \
+                 credential, removes it, and too many wrong PINs block it until such a reset."
+            ),
+        )
+        .map_err(|_| "not confirmed; no PIN was sent and nothing was changed".to_owned())?;
         None
     };
     let new = ask_new(host, "FIDO PIN", |typed| check_pin(typed, shortest))?;

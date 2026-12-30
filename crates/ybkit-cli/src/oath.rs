@@ -9,7 +9,7 @@ use ybkit::oath::response::{self, Selected};
 use ybkit::oath::{Algorithm, Instruction, Status, status};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::admin::{Host, apdu, ask, ask_new, exchange};
+use crate::admin::{Host, apdu, ask, ask_new, confirm, exchange};
 use crate::crypto::{self, Hash};
 use crate::pcsc::Transmit;
 
@@ -171,16 +171,20 @@ fn refused(word: u16) -> String {
 
 /// Set the password, or change it.
 pub fn change(reader: &str, host: &mut impl Host) -> Result<String, String> {
+    confirm(
+        host,
+        "SET-OATH-PASSWORD",
+        &format!(
+            "This sets or replaces the OATH password on: {reader}. A forgotten password cannot be \
+             recovered: only `oath reset`, which erases every credential, works without it."
+        ),
+    )?;
     let locked = has_password(reader, host)?;
     let current = if locked {
         Some(ask_current(host)?)
     } else {
         None
     };
-    host.say(
-        "A forgotten OATH password cannot be recovered: only `oath reset`, which erases every \
-         credential, works without it.",
-    );
     let new = ask_new(host, "OATH password", check)?;
     let mine = challenge(host)?;
     let proof = challenge(host)?;
@@ -207,6 +211,14 @@ pub fn change(reader: &str, host: &mut impl Host) -> Result<String, String> {
 
 /// Remove the password.
 pub fn clear(reader: &str, host: &mut impl Host) -> Result<String, String> {
+    confirm(
+        host,
+        "REMOVE-OATH-PASSWORD",
+        &format!(
+            "This removes the OATH password on: {reader}. Anyone who holds the key can then list \
+             its accounts and compute their codes."
+        ),
+    )?;
     if !has_password(reader, host)? {
         return Err("the OATH application has no password; nothing was changed".to_owned());
     }

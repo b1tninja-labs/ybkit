@@ -34,10 +34,12 @@ pub const USAGE: &str = "  ybkit readers
   ybkit piv reset       --reader <name>            (erases the PIV application)
   ybkit oath reset      --reader <name>            (erases the OATH application)
   ybkit fido reset      --device <HID path or Windows instance id>   (erases FIDO)
-  ybkit oath access change          --reader <name>   (set or change the password)
-  ybkit oath access change --clear  --reader <name>   (remove the password)
+  ybkit oath access change          --reader <name>   (set or change the password; asks first)
+  ybkit oath access change --clear  --reader <name>   (remove the password; asks first)
   ybkit fido access change-pin      --device <HID path or Windows instance id>
   ybkit fido credentials list       --device <HID path or Windows instance id>
+
+A first FIDO PIN asks for a confirmation word too.
 
 The reader or device must be named. PINs and passwords are read from standard input, never from the
 command line.";

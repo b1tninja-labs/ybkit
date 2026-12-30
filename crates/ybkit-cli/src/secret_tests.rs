@@ -145,13 +145,19 @@ fn nothing_follows_a_validate_that_fails_either_way() {
             "oath access change --reader R",
             "oath access change --clear --reader R",
         ] {
-            let mut fake = oath(
-                &["sesame-old", "sesame-new", "sesame-new"],
-                &[&select, &select, &answer, OK],
-            );
-            if command.ends_with("--clear --reader R") || command.contains("accounts") {
-                fake.typed.truncate(1);
-            }
+            let typed: &[&str] = if command.contains("--clear") {
+                &["REMOVE-OATH-PASSWORD", "sesame-old"]
+            } else if command.contains("accounts") {
+                &["sesame-old"]
+            } else {
+                &[
+                    "SET-OATH-PASSWORD",
+                    "sesame-old",
+                    "sesame-new",
+                    "sesame-new",
+                ]
+            };
+            let mut fake = oath(typed, &[&select, &select, &answer, OK]);
             let error = go(command, &mut fake).unwrap_err();
             assert!(error.contains(words), "{command}: {error}");
             assert_eq!(fake.sent().len(), 3, "{command}");
@@ -163,7 +169,10 @@ fn nothing_follows_a_validate_that_fails_either_way() {
 #[test]
 fn a_password_is_set_with_a_derived_key_and_a_proof() {
     let open = selected(false, None);
-    let mut fake = oath(&["sesame-new", "sesame-new"], &[&open, &open, OK]);
+    let mut fake = oath(
+        &["SET-OATH-PASSWORD", "sesame-new", "sesame-new"],
+        &[&open, &open, OK],
+    );
     go("oath access change --reader R", &mut fake).unwrap();
     let set = set_code(
         "27f48f11f4d9af214a74b88764dd7fe9",
@@ -180,7 +189,12 @@ fn a_password_is_changed_after_validate_and_removed_the_same_way() {
     let locked = selected(true, None);
     let ok = proved(PROOF_SHA1);
     let mut fake = oath(
-        &["sesame-old", "sesame-new", "sesame-new"],
+        &[
+            "SET-OATH-PASSWORD",
+            "sesame-old",
+            "sesame-new",
+            "sesame-new",
+        ],
         &[&locked, &locked, &ok, OK],
     );
     go("oath access change --reader R", &mut fake).unwrap();
@@ -191,13 +205,19 @@ fn a_password_is_changed_after_validate_and_removed_the_same_way() {
     let check = validate(ANSWER_SHA1);
     assert_eq!(fake.sent(), [OATH_SELECT, OATH_SELECT, &check, &set]);
 
-    let mut fake = oath(&["sesame-old"], &[&locked, &locked, &ok, OK]);
+    let mut fake = oath(
+        &["REMOVE-OATH-PASSWORD", "sesame-old"],
+        &[&locked, &locked, &ok, OK],
+    );
     go("oath access change --clear --reader R", &mut fake).unwrap();
     let remove = [&SET_CODE[..], &[2, 0x73, 0]].concat();
     assert_eq!(fake.sent(), [OATH_SELECT, OATH_SELECT, &check, &remove]);
 
     // A refusal of `SET CODE` is named.
-    let mut fake = oath(&["sesame-old"], &[&locked, &locked, &ok, &[0x69, 0x84]]);
+    let mut fake = oath(
+        &["REMOVE-OATH-PASSWORD", "sesame-old"],
+        &[&locked, &locked, &ok, &[0x69, 0x84]],
+    );
     let error = go("oath access change --clear --reader R", &mut fake).unwrap_err();
     assert!(
         error.ends_with("6984: the applet calculates another response"),
@@ -215,16 +235,63 @@ fn a_password_that_cannot_be_used_is_not_sent() {
         ("oath accounts list", &locked, &[], 1),
         ("oath accounts list", &locked, &[""], 1),
         ("oath accounts list", &unknown, &["sesame-old"], 2),
-        ("oath access change", &open, &["", ""], 1),
-        ("oath access change", &open, &["sesame-a", "sesame-b"], 1),
-        ("oath access change", &open, &[&long, &long], 1),
-        ("oath access change --clear", &open, &[], 1),
+        (
+            "oath access change",
+            &open,
+            &["SET-OATH-PASSWORD", "", ""],
+            1,
+        ),
+        (
+            "oath access change",
+            &open,
+            &["SET-OATH-PASSWORD", "sesame-a", "sesame-b"],
+            1,
+        ),
+        (
+            "oath access change",
+            &open,
+            &["SET-OATH-PASSWORD", &long, &long],
+            1,
+        ),
+        (
+            "oath access change --clear",
+            &open,
+            &["REMOVE-OATH-PASSWORD"],
+            1,
+        ),
     ];
     for (command, select, typed, sends) in cases {
         let mut fake = oath(typed, &[select, select, OK, OK]);
         go(&format!("{command} --reader R"), &mut fake).unwrap_err();
         assert_eq!(fake.sent().len(), sends, "{command} {typed:?}");
         assert!(fake.sent().iter().all(|sent| sent == OATH_SELECT));
+    }
+}
+
+#[test]
+fn nothing_about_the_oath_password_is_sent_without_its_word() {
+    let locked = selected(true, None);
+    let cases = [
+        ("oath access change", "SET-OATH-PASSWORD"),
+        ("oath access change --clear", "REMOVE-OATH-PASSWORD"),
+    ];
+    for (command, word) in cases {
+        // Nothing, a word in the wrong case, and the word of the other command.
+        for typed in [
+            "",
+            &word.to_lowercase(),
+            "ERASE-OATH",
+            cases.iter().find(|c| c.1 != word).unwrap().1,
+        ] {
+            let mut fake = oath(&[typed, "sesame-old"], &[&locked, &locked, OK]);
+            let error = go(&format!("{command} --reader R"), &mut fake).unwrap_err();
+            assert_eq!(
+                error, "not confirmed; nothing was sent",
+                "{command} {typed}"
+            );
+            assert!(fake.sent().is_empty(), "{command} {typed}");
+            assert!(fake.said.iter().any(|l| l.contains(word)), "{command}");
+        }
     }
 }
 
@@ -352,11 +419,27 @@ fn a_first_pin_is_set_with_each_protocol() {
             key_agreement(),
             vec![0],
         ];
-        let mut fake = fido(&["135790", "135790"], replies, ivs);
+        let mut fake = fido(&["SET-FIDO-PIN", "135790", "135790"], replies, ivs);
         let text = go("fido access change-pin --device d", &mut fake).unwrap();
         assert_eq!(text, "the FIDO PIN is set");
         assert_eq!(requests(&fake), [vec![4], hex(agreement), set]);
-        assert!(fake.said.iter().any(|l| l.contains("Once set")));
+        assert!(fake.said.iter().any(|l| l.contains("first FIDO PIN")));
+    }
+}
+
+#[test]
+fn a_first_pin_is_not_set_without_its_word() {
+    for typed in ["", "set-fido-pin", "135790"] {
+        let replies = vec![get_info(&[("clientPin", false)], &[2], vec![])];
+        let mut fake = fido(&[typed, "135790", "135790"], replies, &[1]);
+        let error = go("fido access change-pin --device d", &mut fake).unwrap_err();
+        assert!(
+            error.starts_with("not confirmed; no PIN was sent"),
+            "{error}"
+        );
+        assert_eq!(requests(&fake), [vec![4]]);
+        assert_eq!(fake.typed.len(), 2);
+        assert!(fake.said.iter().any(|l| l.contains("until such a reset")));
     }
 }
 
