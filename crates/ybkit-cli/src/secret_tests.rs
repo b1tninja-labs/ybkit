@@ -11,15 +11,15 @@ use crate::crypto::tests::{DEVICE_X, DEVICE_Y, PLATFORM_PRIVATE, hex};
 
 // --- OATH ---
 
-const OATH_SELECT: &[u8] = &[0, 0xa4, 4, 0, 7, 0xa0, 0, 0, 5, 0x27, 0x21, 1];
+pub(super) const OATH_SELECT: &[u8] = &[0, 0xa4, 4, 0, 7, 0xa0, 0, 0, 5, 0x27, 0x21, 1];
 const SET_CODE: [u8; 4] = [0, 0x03, 0, 0];
 /// `HMAC-SHA1` of the applet's challenge `01` to `08` with the key of `sesame-old` salted with
 /// `ABCDEFGH`, and of the platform's challenge, eight times `11`.
-const ANSWER_SHA1: &str = "162e17b2e83e89711e15a9e74f17aabeb0452eca";
-const PROOF_SHA1: &str = "6ee54572813be064aee51c1b7b9f144fb8fe0ad6";
+pub(super) const ANSWER_SHA1: &str = "162e17b2e83e89711e15a9e74f17aabeb0452eca";
+pub(super) const PROOF_SHA1: &str = "6ee54572813be064aee51c1b7b9f144fb8fe0ad6";
 
 /// The answer to `SELECT`: a challenge when locked, and the algorithm entry when given.
-fn selected(locked: bool, algorithm: Option<u8>) -> Vec<u8> {
+pub(super) fn selected(locked: bool, algorithm: Option<u8>) -> Vec<u8> {
     let mut answer = vec![0x79, 3, 5, 7, 4, 0x71, 8];
     answer.extend(b"ABCDEFGH");
     if locked {
@@ -33,7 +33,7 @@ fn selected(locked: bool, algorithm: Option<u8>) -> Vec<u8> {
 }
 
 /// The data of a `VALIDATE` answer that proves the key.
-fn proved(response: &str) -> Vec<u8> {
+pub(super) fn proved(response: &str) -> Vec<u8> {
     let response = hex(response);
     let mut answer = vec![0x75, u8::try_from(response.len()).unwrap()];
     answer.extend(response);
@@ -41,7 +41,7 @@ fn proved(response: &str) -> Vec<u8> {
     answer
 }
 
-fn validate(response: &str) -> Vec<u8> {
+pub(super) fn validate(response: &str) -> Vec<u8> {
     let response = hex(response);
     let length = u8::try_from(response.len()).unwrap();
     with_data(
@@ -298,7 +298,7 @@ fn nothing_about_the_oath_password_is_sent_without_its_word() {
 // --- FIDO ---
 
 /// The `CTAP` requests a `HID` device was sent, joined from their packets.
-fn requests(fake: &Fake) -> Vec<Vec<u8>> {
+pub(super) fn requests(fake: &Fake) -> Vec<Vec<u8>> {
     let mut all: Vec<(usize, Vec<u8>)> = Vec::new();
     for report in fake.sent() {
         assert_eq!((report.len(), report[0]), (65, 0));
@@ -325,7 +325,7 @@ fn requests(fake: &Fake) -> Vec<Vec<u8>> {
         .collect()
 }
 
-fn map(members: Vec<(u64, Value<'_>)>) -> Value<'_> {
+pub(super) fn map(members: Vec<(u64, Value<'_>)>) -> Value<'_> {
     Value::Map(
         members
             .into_iter()
@@ -334,7 +334,7 @@ fn map(members: Vec<(u64, Value<'_>)>) -> Value<'_> {
     )
 }
 
-fn named<'a>(members: Vec<(&'a str, Value<'a>)>) -> Value<'a> {
+pub(super) fn named<'a>(members: Vec<(&'a str, Value<'a>)>) -> Value<'a> {
     Value::Map(
         members
             .into_iter()
@@ -344,12 +344,16 @@ fn named<'a>(members: Vec<(&'a str, Value<'a>)>) -> Value<'a> {
 }
 
 /// A successful answer with this `CBOR`.
-fn ok(value: &Value<'_>) -> Vec<u8> {
+pub(super) fn ok(value: &Value<'_>) -> Vec<u8> {
     [vec![0], encode(value)].concat()
 }
 
 /// A `getInfo` answer: versions, options, protocols and what else is given.
-fn get_info(options: &[(&str, bool)], protocols: &[u64], more: Vec<(u64, Value<'_>)>) -> Vec<u8> {
+pub(super) fn get_info(
+    options: &[(&str, bool)],
+    protocols: &[u64],
+    more: Vec<(u64, Value<'_>)>,
+) -> Vec<u8> {
     let versions = Value::Array(vec![Value::Text("FIDO_2_0"), Value::Text("FIDO_2_1_PRE")]);
     let options = named(
         options
@@ -363,12 +367,12 @@ fn get_info(options: &[(&str, bool)], protocols: &[u64], more: Vec<(u64, Value<'
     ok(&map(members))
 }
 
-fn retries(left: u64) -> Vec<u8> {
+pub(super) fn retries(left: u64) -> Vec<u8> {
     ok(&map(vec![(3, Value::Unsigned(left))]))
 }
 
 /// The answer to `getKeyAgreement`: the responder's public point of `RFC 5903` §8.1.
-fn key_agreement() -> Vec<u8> {
+pub(super) fn key_agreement() -> Vec<u8> {
     let (x, y) = (hex(DEVICE_X), hex(DEVICE_Y));
     let cose = Value::Map(vec![
         (Value::Unsigned(1), Value::Unsigned(2)),
@@ -380,7 +384,7 @@ fn key_agreement() -> Vec<u8> {
     ok(&map(vec![(1, cose)]))
 }
 
-fn fido(typed: &[&str], replies: Vec<Vec<u8>>, ivs: &[u8]) -> Fake {
+pub(super) fn fido(typed: &[&str], replies: Vec<Vec<u8>>, ivs: &[u8]) -> Fake {
     let mut fake = Fake::new(typed, &[]);
     fake.replies = replies.into();
     fake.random = std::iter::once(hex(PLATFORM_PRIVATE))
@@ -393,7 +397,7 @@ fn fido(typed: &[&str], replies: Vec<Vec<u8>>, ivs: &[u8]) -> Fake {
 const PLATFORM_KEY: &str = "03a501020338182001215820dad0b65394221cf9b051e1feca5787d098dfe637\
      fc90b9ef945d0c37725811802258205271a0461cdb8252d61f1c456fa3e59ab1f45b33accf5f58389e0577b8990bb3";
 
-fn request(before: &str, after: &str) -> Vec<u8> {
+pub(super) fn request(before: &str, after: &str) -> Vec<u8> {
     hex(&format!("{before}{PLATFORM_KEY}{after}"))
 }
 
@@ -588,7 +592,7 @@ fn a_public_key_that_is_not_on_the_curve_gets_no_pin() {
 }
 
 /// `credential id`, user and relying party of one credential.
-fn entry(name: &str, id: u8, total: Option<u64>) -> Vec<u8> {
+pub(super) fn entry(name: &str, id: u8, total: Option<u64>) -> Vec<u8> {
     let (user, credential) = ([id; 4], [id + 1; 3]);
     let mut members = vec![
         (
@@ -614,9 +618,9 @@ fn entry(name: &str, id: u8, total: Option<u64>) -> Vec<u8> {
 }
 
 /// The hash of `example.test`, and of the second relying party.
-const PARTY: &str = "9b263fbcb589853137b33ddcafa5bcc5403464ead4da766d0f819348bf8d472c";
+pub(super) const PARTY: &str = "9b263fbcb589853137b33ddcafa5bcc5403464ead4da766d0f819348bf8d472c";
 
-fn party(id: &str, hash: &[u8], total: Option<u64>) -> Vec<u8> {
+pub(super) fn party(id: &str, hash: &[u8], total: Option<u64>) -> Vec<u8> {
     let mut members = vec![
         (3, named(vec![("id", Value::Text(id))])),
         (4, Value::Bytes(hash)),
@@ -635,11 +639,12 @@ fn counts(existing: u64) -> Vec<u8> {
 }
 
 /// The encrypted token, thirty-two times `5a`, under each protocol.
-const TOKEN_ONE: &str = "f0ec24242ef3abf8502e419eef7524b4aac48ecc4e9a4c9a0e77444266fa0533";
-const TOKEN_TWO: &str = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b27262f9423d5b287847aa09f7aba570c3\
+pub(super) const TOKEN_ONE: &str =
+    "f0ec24242ef3abf8502e419eef7524b4aac48ecc4e9a4c9a0e77444266fa0533";
+pub(super) const TOKEN_TWO: &str = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b27262f9423d5b287847aa09f7aba570c3\
                          3b2538e33ad200f7b6e997ce98a2b776";
 
-fn token(encrypted: &str) -> Vec<u8> {
+pub(super) fn token(encrypted: &str) -> Vec<u8> {
     ok(&map(vec![(2, Value::Bytes(&hex(encrypted)))]))
 }
 

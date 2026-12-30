@@ -29,6 +29,10 @@ pub const CAPABILITIES_AT: usize = 16;
 pub const AUTHENTICATOR_RESET: u8 = 0x07;
 /// The `CTAP` command byte of `authenticatorClientPIN` (`fido:ctap-2.3§6.5`).
 pub const AUTHENTICATOR_CLIENT_PIN: u8 = 0x06;
+/// The `CTAP` command byte of `authenticatorBioEnrollment` (`fido:ctap-2.3§6.7`).
+pub const AUTHENTICATOR_BIO_ENROLLMENT: u8 = 0x09;
+/// The `CTAP` command byte of `authenticatorConfig` (`fido:ctap-2.3§6.11`).
+pub const AUTHENTICATOR_CONFIG: u8 = 0x0d;
 /// The `CTAP` command byte of `authenticatorCredentialManagement` (`fido:ctap-2.3§6.8`).
 pub const AUTHENTICATOR_CREDENTIAL_MANAGEMENT: u8 = 0x0a;
 /// The same command as `FIDO_2_1_PRE` authenticators know it (`fido:ctap-2.3§6.13`).

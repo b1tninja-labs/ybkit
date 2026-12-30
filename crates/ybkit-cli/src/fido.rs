@@ -1,6 +1,7 @@
 //! `FIDO` over `CTAPHID`: `authenticatorReset`, `authenticatorGetInfo`, the `PIN` (set, change,
-//! tries left) through `authenticatorClientPIN` with a `PIN/UV` auth protocol, and the discoverable
-//! credentials, listed and never changed (`fido:ctap-2.3§6.4` to `§6.8`).
+//! verify, tries left) through `authenticatorClientPIN` with a `PIN/UV` auth protocol, and the
+//! discoverable credentials, listed here (`fido:ctap-2.3§6.4` to `§6.8`). What deletes a
+//! credential or enrolls a fingerprint is in [`manage`]; `authenticatorConfig` is in [`config`].
 
 use std::fmt::Write as _;
 use std::io::{Read, Write};
@@ -15,6 +16,9 @@ use crate::crypto::{self, Protocol, Shared};
 use crate::device;
 use crate::report::hex;
 
+pub mod config;
+pub mod manage;
+
 /// The sub-commands of `authenticatorClientPIN` (`§6.5.5`).
 const GET_PIN_RETRIES: u64 = 1;
 const GET_KEY_AGREEMENT: u64 = 2;
@@ -22,8 +26,10 @@ const SET_PIN: u64 = 3;
 const CHANGE_PIN: u64 = 4;
 const GET_PIN_TOKEN: u64 = 5;
 const GET_TOKEN_WITH_PERMISSIONS: u64 = 9;
-/// The `cm` permission of a `pinUvAuthToken` (`§6.5.5.7`).
-const CREDENTIAL_MANAGEMENT: u64 = 4;
+/// The permissions of a `pinUvAuthToken` (`§6.5.5.7`): `cm`, `be` and `acfg`.
+const CREDENTIAL_MANAGEMENT: u64 = 0x04;
+const BIO_ENROLLMENT: u64 = 0x08;
+const AUTHENTICATOR_CONFIGURATION: u64 = 0x20;
 /// The sub-commands of `authenticatorCredentialManagement` (`§6.8`).
 const GET_METADATA: u8 = 1;
 const RPS_BEGIN: u8 = 2;
@@ -110,7 +116,11 @@ fn refused(what: &str, status: u8) -> String {
 /// The status codes of `§8.2` that these commands meet.
 fn meaning_of(status: u8) -> &'static str {
     match status {
+        0x02 => "it does not take this request",
         0x27 => "denied",
+        0x28 => "no room left on the key",
+        0x2c => "not a valid choice now",
+        0x2e => "no such credential",
         0x2f | 0x3a => "no touch or consent in time",
         0x31 => "wrong PIN",
         0x32 => "the PIN is blocked; only a reset, which erases every credential, clears it",
@@ -151,6 +161,11 @@ impl<D: Read + Write> Key<D> {
 
     fn get_info(&mut self) -> Result<Reply, String> {
         self.call(ctaphid::AUTHENTICATOR_GET_INFO, None)
+    }
+
+    fn features(&mut self) -> Result<Features, String> {
+        let reply = self.get_info()?;
+        Ok(Features::read(&reply.map("FIDO info")?))
     }
 
     /// `getPINRetries` (`§6.5.5.2`): the tries left, and whether the key wants a power cycle first.
@@ -248,6 +263,7 @@ fn cose<'a>(x: &'a [u8], y: &'a [u8]) -> Value<'a> {
 }
 
 /// What of `authenticatorGetInfo` decides how to go on.
+#[allow(clippy::struct_excessive_bools, reason = "each is what getInfo says")]
 struct Features {
     /// `clientPin`: absent, or whether a `PIN` is set.
     client_pin: Option<bool>,
@@ -257,6 +273,26 @@ struct Features {
     force_change: bool,
     /// The command that lists credentials, and whether its token is asked for with permissions.
     listing: Option<(u8, bool)>,
+    /// `pinUvAuthToken`: tokens can be asked for with permissions.
+    permissions: bool,
+    /// `authnrCfg`.
+    config: bool,
+    /// `authenticatorConfigCommands`, when the key lists them.
+    config_commands: Option<Vec<u64>>,
+    /// `setMinPINLength`.
+    set_min_pin: bool,
+    /// `ep`: absent, or whether enterprise attestation is on.
+    enterprise: Option<bool>,
+    /// `alwaysUv`: absent, or whether it is on.
+    always_uv: Option<bool>,
+    /// `bioEnroll`: absent, or whether a fingerprint is enrolled.
+    bio: Option<bool>,
+    /// Whether only the `FIDO_2_1_PRE` form of bio enrollment is offered.
+    bio_preview: bool,
+    /// The `minPinLength` or `pinComplexityPolicy` extension, without which no `RP ID` is sent.
+    min_pin_extension: bool,
+    /// `maxRPIDsForSetMinPINLength`.
+    max_rp_ids: u64,
 }
 
 impl Features {
@@ -282,7 +318,32 @@ impl Features {
         } else {
             None
         };
+        let listed = |member, name| matches!(info.member(member), Some(Value::Array(list)) if list.contains(&Value::Text(name)));
         Self {
+            permissions: option("pinUvAuthToken") == Some(true),
+            config: option("authnrCfg") == Some(true),
+            config_commands: match info.member(0x1f) {
+                Some(Value::Array(list)) => Some(
+                    list.iter()
+                        .filter_map(|item| match item {
+                            Value::Unsigned(n) => Some(*n),
+                            _ => None,
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            },
+            set_min_pin: option("setMinPINLength") == Some(true),
+            enterprise: option("ep"),
+            always_uv: option("alwaysUv"),
+            bio: option("bioEnroll"),
+            bio_preview: option("bioEnroll").is_none()
+                && option("userVerificationMgmtPreview").is_some(),
+            min_pin_extension: listed(2, "minPinLength") || listed(2, "pinComplexityPolicy"),
+            max_rp_ids: match info.member(0x10) {
+                Some(Value::Unsigned(n)) => *n,
+                _ => 0,
+            },
             client_pin: option("clientPin"),
             protocol,
             min_pin: match info.member(0x0d) {
@@ -399,18 +460,18 @@ pub fn change_pin(path: &str, name: &str, host: &mut impl Host) -> Result<String
     }
 }
 
-/// A `pinUvAuthToken` for credential management (`§6.5.5.7.1`, `§6.5.5.7.2`). This takes a `PIN`
-/// try.
+/// A `pinUvAuthToken` (`§6.5.5.7.1`, `§6.5.5.7.2`): with the `permission` named, or from
+/// `getPinToken` when there is none to name. This takes a `PIN` try.
 fn token<D: Read + Write>(
     key: &mut Key<D>,
     protocol: Protocol,
-    with_permissions: bool,
+    permission: Option<u64>,
     pin: &str,
     host: &mut impl Host,
 ) -> Result<Zeroizing<Vec<u8>>, String> {
     let agreed = key.agree(protocol, host)?;
     let hash_enc = encrypt(&agreed.shared, pin_hash(pin).as_slice(), host)?;
-    let sub = if with_permissions {
+    let sub = if permission.is_some() {
         GET_TOKEN_WITH_PERMISSIONS
     } else {
         GET_PIN_TOKEN
@@ -421,9 +482,7 @@ fn token<D: Read + Write>(
         (3, cose(&agreed.x, &agreed.y)),
         (6, Value::Bytes(&hash_enc)),
     ];
-    if with_permissions {
-        members.push((9, Value::Unsigned(CREDENTIAL_MANAGEMENT)));
-    }
+    members.extend(permission.map(|wanted| (9, Value::Unsigned(wanted))));
     let reply = key.client_pin(members).map_err(|error| {
         format!("{error}. Whether a PIN try was used is unknown; it is not sent again")
     })?;
@@ -443,6 +502,53 @@ fn token<D: Read + Write>(
         return Err("verify PIN: the token has the wrong length".to_owned());
     }
     Ok(token)
+}
+
+/// What must hold before a `PIN` is asked for: one is set, no change is wanted first, and there is
+/// a protocol to send it with. `what` names the command.
+fn usable_pin(features: &Features, what: &str) -> Result<Protocol, String> {
+    if features.client_pin != Some(true) {
+        return Err(format!(
+            "{what} needs a FIDO PIN, and none is set (`fido access change-pin`)"
+        ));
+    }
+    if features.force_change {
+        return Err(
+            "the key wants its PIN changed first (`fido access change-pin`); no PIN was asked for"
+                .to_owned(),
+        );
+    }
+    features.protocol.ok_or_else(|| {
+        "the key offers no PIN/UV auth protocol ybkit knows; no PIN was asked for".to_owned()
+    })
+}
+
+/// Show the tries left, ask for the `PIN` and get a token with it, once.
+fn authorize<D: Read + Write>(
+    key: &mut Key<D>,
+    protocol: Protocol,
+    permission: Option<u64>,
+    host: &mut impl Host,
+) -> Result<Zeroizing<Vec<u8>>, String> {
+    key.tries(host)?;
+    let pin = ask(host, "FIDO PIN")?;
+    check_pin(&pin, SHORTEST_PIN)?;
+    token(key, protocol, permission, &pin, host)
+}
+
+/// Open the device and read `authenticatorGetInfo`.
+fn ready<H: Host>(path: &str, host: &mut H) -> Result<(Key<H::Hid>, Features), String> {
+    let mut key = Key::open(host.open_hid(path)?)?;
+    let features = key.features()?;
+    Ok((key, features))
+}
+
+/// Send the `PIN` once to see that it is right. Nothing is changed: the token is dropped.
+pub fn verify_pin(path: &str, host: &mut impl Host) -> Result<String, String> {
+    let (mut key, features) = ready(path, host)?;
+    let protocol = usable_pin(&features, "verifying the PIN")?;
+    authorize(&mut key, protocol, None, host)?;
+    Ok("the FIDO PIN is right".to_owned())
 }
 
 /// Credential management with a token: each sub-command that begins something is authenticated.
@@ -495,8 +601,13 @@ fn party(answer: &Value<'_>) -> Result<(String, Vec<u8>), String> {
     Ok((shown, hash.to_vec()))
 }
 
-/// One credential on one line. The device chooses every text, so each is escaped.
-fn credential(rp: &str, answer: &Value<'_>) -> Result<String, String> {
+/// One credential: its id and how it is shown. The device chooses every text, so each is escaped.
+struct Credential {
+    id: Option<Vec<u8>>,
+    line: String,
+}
+
+fn credential(rp: &str, answer: &Value<'_>) -> Result<Credential, String> {
     let user = answer
         .member(6)
         .ok_or("listing credentials: an entry has no user")?;
@@ -508,13 +619,20 @@ fn credential(rp: &str, answer: &Value<'_>) -> Result<String, String> {
         Some(Value::Bytes(bytes)) => hex(bytes),
         _ => "not given".to_owned(),
     };
-    Ok(format!(
-        "{rp}  user: {}  display name: {}  user id: {}  credential id: {}",
-        text("name"),
-        text("displayName"),
-        bytes(user.named("id")),
-        bytes(answer.member(7).and_then(|id| id.named("id"))),
-    ))
+    let id = answer.member(7).and_then(|id| id.named("id"));
+    Ok(Credential {
+        line: format!(
+            "{rp}  user: {}  display name: {}  user id: {}  credential id: {}",
+            text("name"),
+            text("displayName"),
+            bytes(user.named("id")),
+            bytes(id),
+        ),
+        id: match id {
+            Some(Value::Bytes(id)) => Some(id.to_vec()),
+            _ => None,
+        },
+    })
 }
 
 impl<D: Read + Write> Management<D> {
@@ -535,8 +653,8 @@ impl<D: Read + Write> Management<D> {
         Ok(all)
     }
 
-    /// The credentials of one relying party, one line each.
-    fn credentials(&mut self, rp: &str, hash: &[u8]) -> Result<Vec<String>, String> {
+    /// The credentials of one relying party.
+    fn credentials(&mut self, rp: &str, hash: &[u8]) -> Result<Vec<Credential>, String> {
         let what = "listing credentials";
         let parameters = map(vec![(1, Value::Bytes(hash))]);
         let reply = self.begin(CREDENTIALS_BEGIN, Some(parameters))?;
@@ -556,34 +674,13 @@ impl<D: Read + Write> Management<D> {
 
 /// List the discoverable credentials. Nothing is changed; the `PIN` is sent once.
 pub fn credentials(path: &str, host: &mut impl Host) -> Result<String, String> {
-    let mut key = Key::open(host.open_hid(path)?)?;
-    let reply = key.get_info()?;
-    let features = Features::read(&reply.map("FIDO info")?);
+    let (mut key, features) = ready(path, host)?;
     let (command, with_permissions) = features
         .listing
         .ok_or("this key does not list its credentials; no PIN was asked for")?;
-    match features.client_pin {
-        Some(true) => {}
-        _ => {
-            return Err(
-                "listing credentials needs a FIDO PIN, and none is set (`fido access change-pin`)"
-                    .to_owned(),
-            );
-        }
-    }
-    if features.force_change {
-        return Err(
-            "the key wants its PIN changed first (`fido access change-pin`); no PIN was asked for"
-                .to_owned(),
-        );
-    }
-    let protocol = features
-        .protocol
-        .ok_or("the key offers no PIN/UV auth protocol ybkit knows; no PIN was asked for")?;
-    key.tries(host)?;
-    let pin = ask(host, "FIDO PIN")?;
-    check_pin(&pin, SHORTEST_PIN)?;
-    let token = token(&mut key, protocol, with_permissions, &pin, host)?;
+    let protocol = usable_pin(&features, "listing credentials")?;
+    let permission = with_permissions.then_some(CREDENTIAL_MANAGEMENT);
+    let token = authorize(&mut key, protocol, permission, host)?;
     let mut management = Management {
         key,
         command,
@@ -602,7 +699,8 @@ pub fn credentials(path: &str, host: &mut impl Host) -> Result<String, String> {
     )];
     if *existing > 0 {
         for (rp, hash) in management.parties()? {
-            lines.extend(management.credentials(&rp, &hash)?);
+            let found = management.credentials(&rp, &hash)?;
+            lines.extend(found.into_iter().map(|credential| credential.line));
         }
     }
     Ok(lines.join("\n"))

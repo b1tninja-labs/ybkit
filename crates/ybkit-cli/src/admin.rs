@@ -1,16 +1,19 @@
-//! The command lines that work through [`Host`]. The reads (`info`, `list`, `code`) change nothing;
-//! they send a password only to a protected `OATH` application, and `fido credentials list` sends
-//! the `FIDO` `PIN`. Each command that changes a `PIN` or password or erases an application sends one
+//! The command lines that work through [`Host`]. The reads (`info`, `list`, `code`) change nothing,
+//! except that the code of a `HOTP` account named in full moves its counter; they send a password
+//! only to a protected `OATH` application, and `fido credentials list` sends the `FIDO` `PIN`. Each command that changes a `PIN` or password or erases an application sends one
 //! thing it was written for.
 //!
 //! For those the order is always: read the command line, ask for the confirmation word, ask for the `PIN`s
 //! and check them, and only then open the reader or device named. A failed step is reported and
-//! never tried again.
+//! never tried again. A `FIDO` command opens the device first, to refuse what the key cannot do,
+//! and one that deletes shows what it found before it asks for its word.
 
 use std::io::{Read, Write};
 
 use zeroize::Zeroizing;
 
+use crate::fido::config::Change;
+use crate::fido::manage::Fingerprints;
 use crate::pcsc::Transmit;
 use crate::{config, device, fido, info, oath, oath_accounts, openpgp, otp_write, piv, piv_manage};
 
@@ -21,7 +24,9 @@ pub const USAGE: &str = "  ybkit readers
   ybkit piv info            --reader <name>
   ybkit oath info           --reader <name>
   ybkit oath accounts list  --reader <name>
-  ybkit oath accounts code  --reader <name>        (TOTP only, none that needs a touch)
+  ybkit oath accounts code  [<query>] [--single] --reader <name>
+                                           (an HOTP or touch account only when named in full;
+                                            an HOTP code moves the counter on)
   ybkit otp info            --reader <name>
   ybkit fido info           --device <HID path or Windows instance id>
   ybkit openpgp change-pin       --reader <name>
@@ -63,6 +68,15 @@ pub const USAGE: &str = "  ybkit readers
   ybkit oath access change --clear  --reader <name>   (remove the password; asks first)
   ybkit fido access change-pin      --device <HID path or Windows instance id>
   ybkit fido credentials list       --device <HID path or Windows instance id>
+  ybkit fido credentials delete <credential id>              --device <...>   (erases it)
+  ybkit fido access verify-pin                               --device <...>
+  ybkit fido access force-change                             --device <...>
+  ybkit fido access set-min-length <length> [--rp-id <id>]...   --device <...>   (only goes up)
+  ybkit fido config toggle-always-uv                         --device <...>
+  ybkit fido config enable-ep-attestation                    --device <...>   (until a reset)
+  ybkit fido fingerprints list|add <name>|delete <id>|rename <id> <name>       --device <...>
+                                           (never tried on a fingerprint key)
+  ybkit config reset --reader <name>       (Bio Multi-protocol only: ERASES FIDO AND PIV)
   ybkit otp chalresp <1|2> --reader <name> [--generate] [--touch] [--full-challenge]
                                            [--new-access-code]      (overwrites the slot)
   ybkit otp hotp     <1|2> --reader <name> [--digits <6|8>] [--no-enter] [--new-access-code]
@@ -143,6 +157,9 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
                 readers.join("\n")
             })
         }
+        ["config", "reset", "--reader", reader] if !reader.is_empty() => {
+            config::reset(reader, host)
+        }
         ["config", ..] => config::run(&args[1..], host),
         ["oath", "accounts", "add" | "delete" | "rename", ..] => {
             oath_accounts::run(&args[2..], host)
@@ -156,25 +173,25 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
         ["oath", "accounts", "list", "--reader", reader] if !reader.is_empty() => {
             info::oath_list(reader, host)
         }
-        ["oath", "accounts", "code", "--reader", reader] if !reader.is_empty() => {
-            info::oath_code(reader, host)
+        [
+            "oath",
+            "accounts",
+            "code",
+            ref words @ ..,
+            "--reader",
+            reader,
+        ] if !reader.is_empty() => {
+            let wanted = codes_wanted(words).ok_or_else(usage)?;
+            info::oath_code(reader, wanted, host)
         }
         ["otp", "info", "--reader", reader] if !reader.is_empty() => info::otp(reader, host),
         ["otp", verb, ref words @ ..] if verb != "info" => otp_write::run(verb, words, host),
-        ["fido", "info", "--device", name] if !name.is_empty() => {
-            fido::info(&device::path(name), host)
-        }
+        ["fido", ref words @ ..] => fido_line(words, host),
         ["oath", "access", "change", "--reader", reader] if !reader.is_empty() => {
             oath::change(reader, host)
         }
         ["oath", "access", "change", "--clear", "--reader", reader] if !reader.is_empty() => {
             oath::clear(reader, host)
-        }
-        ["fido", "access", "change-pin", "--device", name] if !name.is_empty() => {
-            fido::change_pin(&device::path(name), name, host)
-        }
-        ["fido", "credentials", "list", "--device", name] if !name.is_empty() => {
-            fido::credentials(&device::path(name), host)
         }
         ["openpgp", ref words @ .., "--reader", reader]
             if !reader.is_empty() && openpgp::manage::Manage::parse(words).is_some() =>
@@ -201,11 +218,71 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
             piv::run(action, reader, host)
         }
         ["oath", "reset", "--reader", reader] if !reader.is_empty() => oath_reset(reader, host),
-        ["fido", "reset", "--device", name] if !name.is_empty() => {
+        _ => Err(usage()),
+    }
+}
+
+/// The `fido` command lines; `words` is what follows that word.
+fn fido_line(words: &[&str], host: &mut impl Host) -> Result<String, String> {
+    let usage = || format!("usage:\n{USAGE}");
+    match *words {
+        ["info", "--device", name] if !name.is_empty() => fido::info(&device::path(name), host),
+        ["reset", "--device", name] if !name.is_empty() => {
             fido::reset(&device::path(name), name, host)
+        }
+        ["access", "change-pin", "--device", name] if !name.is_empty() => {
+            fido::change_pin(&device::path(name), name, host)
+        }
+        ["access", "verify-pin", "--device", name] if !name.is_empty() => {
+            fido::verify_pin(&device::path(name), host)
+        }
+        ["access", "force-change", "--device", name] if !name.is_empty() => {
+            setting(&Change::ForcePin, name, host)
+        }
+        ["access", "set-min-length", ref words @ .., "--device", name] if !name.is_empty() => {
+            setting(&Change::min_length(words).ok_or_else(usage)?, name, host)
+        }
+        ["config", "toggle-always-uv", "--device", name] if !name.is_empty() => {
+            setting(&Change::AlwaysUv, name, host)
+        }
+        ["config", "enable-ep-attestation", "--device", name] if !name.is_empty() => {
+            setting(&Change::EnterpriseAttestation, name, host)
+        }
+        ["credentials", "list", "--device", name] if !name.is_empty() => {
+            fido::credentials(&device::path(name), host)
+        }
+        ["credentials", "delete", id, "--device", name] if !name.is_empty() => {
+            fido::manage::delete_credential(id, &device::path(name), name, host)
+        }
+        ["fingerprints", ref words @ .., "--device", name] if !name.is_empty() => {
+            let asked = Fingerprints::parse(words).ok_or_else(usage)?;
+            fido::manage::fingerprints(asked, &device::path(name), name, host)
         }
         _ => Err(usage()),
     }
+}
+
+/// One `authenticatorConfig` command on the device the command line calls `name`.
+fn setting(change: &Change, name: &str, host: &mut impl Host) -> Result<String, String> {
+    fido::config::run(change, &device::path(name), name, host)
+}
+
+/// `[<query>] [--single]`, in either order.
+fn codes_wanted<'a>(words: &[&'a str]) -> Option<info::Wanted<'a>> {
+    let mut wanted = info::Wanted {
+        query: None,
+        single: false,
+    };
+    for &word in words {
+        match word {
+            "--single" if !wanted.single => wanted.single = true,
+            _ if word.starts_with("--") || word.is_empty() || wanted.query.is_some() => {
+                return None;
+            }
+            _ => wanted.query = Some(word),
+        }
+    }
+    Some(wanted)
 }
 
 /// Say what is about to be lost and go on only if `word` is typed exactly.

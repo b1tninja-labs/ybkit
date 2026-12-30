@@ -1,5 +1,5 @@
 //! `config usb` and `config set-lock-code`: the device configuration, written over `CTAPHID`
-//! (`yubico:config-reference§Writing Information`).
+//! (`yubico:config-reference§Writing Information`). `config reset` is apart: it goes over `CCID`.
 //!
 //! One write is sent, once, between two reads of the device information: the first to refuse what
 //! must not be sent, the second to see whether the key took it. Reboot is never asked for, since
@@ -14,12 +14,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ybkit::management::read::{CapabilityBytes, DeviceInfo};
 use ybkit::management::write::WriteRequest;
 use ybkit::management::{
-    Capability, DeviceFlag, FIDO_READ_COMMAND, FIDO_WRITE_COMMAND, LOCK_LENGTH,
+    AID, Capability, DeviceFlag, FIDO_READ_COMMAND, FIDO_WRITE_COMMAND, LOCK_LENGTH,
 };
 
 use zeroize::Zeroizing;
 
-use crate::admin::{Host, ask, confirm};
+use crate::admin::{Host, apdu, ask, confirm, exchange, select};
 use crate::device;
 
 /// Packets of other channels to pass over before giving up.
@@ -34,6 +34,8 @@ const NAMES: [(&str, Capability); 6] = [
     ("fido2", Capability::Ctap2),
 ];
 const FIDO: u16 = Capability::U2f.bit() | Capability::Ctap2.bit();
+/// The device-wide reset instruction (`yubico:bio-mpe`).
+const DEVICE_RESET: u8 = 0x1f;
 
 const USAGE: &str = "usage:
   ybkit config usb --device <HID path or Windows instance id> [--enable <app>]... [--disable <app>]...
@@ -59,6 +61,49 @@ struct Usb<'a> {
     touch_eject: Option<bool>,
     remote_wakeup: Option<bool>,
     lock_code: bool,
+}
+
+/// `config reset`, the device-wide reset of the `YubiKey` Bio Multi-protocol Edition: `SELECT` of
+/// the management application, then `INS 1F` (`yubico:bio-mpe§DeviceReset APDUs`). It resets `FIDO`
+/// and `PIV` together.
+pub fn reset(reader: &str, host: &mut impl Host) -> Result<String, String> {
+    confirm(
+        host,
+        "ERASE-YUBIKEY",
+        &format!(
+            "This ERASES EVERYTHING in FIDO and PIV on: {reader}\nEvery FIDO credential, the PIN, \
+             the fingerprints, and every PIV key and certificate. It cannot be undone. Yubico \
+             describes it for the Bio Multi-protocol Edition only; on another key, what it does is \
+             not documented."
+        ),
+    )?;
+    let open = apdu(
+        &ybkit::Command {
+            cla: 0x00,
+            ins: 0xa4,
+            p1: 0x04,
+            p2: 0x00,
+            data: AID.to_vec(),
+        },
+        false,
+    )?;
+    let request = apdu(
+        &ybkit::Command {
+            cla: 0x00,
+            ins: DEVICE_RESET,
+            p1: 0x00,
+            p2: 0x00,
+            data: Vec::new(),
+        },
+        false,
+    )?;
+    host.with_card(reader, &mut |card| {
+        select(card, &open, "management")?;
+        match exchange(card, &request, "device reset")?.1 {
+            0x9000 => Ok("the key is reset".to_owned()),
+            status => Err(format!("device reset: the card answered {status:04X}")),
+        }
+    })
 }
 
 /// Carry out `config ...`; `args` is what follows that word.

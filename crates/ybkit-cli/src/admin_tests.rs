@@ -222,6 +222,9 @@ mod info;
 #[path = "secret_tests.rs"]
 mod secrets;
 
+#[path = "fido_tests.rs"]
+mod fido_rows;
+
 #[path = "otp_write_tests.rs"]
 mod otp_write;
 

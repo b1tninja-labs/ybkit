@@ -650,6 +650,36 @@ Choices and inferences:
 `X25519`; mutual authentication; encrypted key files; verifying an exported key or a signature; updating the `CHUID`
 after a certificate changes; certificate extensions.
 
+## FIDO writes, the Bio reset and named OATH codes
+
+Read 2026-12-29 for `crates/ybkit-cli`. No `ykman` or other implementation source.
+
+| Source | Sections | Used for |
+|---|---|---|
+| `fido:ctap-2.3` (`3bdbce1ba4ec`) | §6.4 | the options `authnrCfg`, `setMinPINLength`, `ep`, `alwaysUv`, `bioEnroll`, `pinUvAuthToken`; members `0x02`, `0x0C`, `0x0D`, `0x10`, `0x1F` |
+| the same | §6.5.2.1, §6.5.5.7, §6.5.5.7.1, §6.5.5.7.2 | `getPinToken` for `verify-pin`, the permissions `cm`, `be`, `acfg`, how long a token lasts |
+| the same | §6.7, §6.7.1 to §6.7.8 | `authenticatorBioEnrollment` `0x09`: subcommands, parameters, the `pinUvAuthParam` message, sample feedback |
+| the same | §6.8.5 | `deleteCredential` |
+| the same | §6.11, §6.11.1, §6.11.2, §6.11.4 | `authenticatorConfig` `0x0D`: subcommands, `32×0xff ‖ 0x0d ‖ subCommand ‖ subCommandParams`, the minimum length rules |
+| the same | §6.12, §6.13, §7.1, §7.2.3, §7.2.4, §8.2 | the prototypes, enterprise attestation after a reset, `alwaysUv` and `U2F`, status codes |
+| `yubico:bio-mpe` (`283e1bb1f7e2`) | §DeviceReset APDUs, §OpenSC example | `SELECT` of the management application, then `00 1F 00 00` |
+| `yubico:ykoath`, `oath-commands` | §CALCULATE INSTRUCTION, §Calculate | `CALCULATE` for one named account |
+
+Choices and inferences:
+
+- **`HOTP` challenge.** Neither page says what `CALCULATE` carries for a `HOTP` account. The challenge entry is sent
+  empty (`74 00`). A touch account is sent the time step; `CALCULATE ALL` does not say which kind it is.
+- **Prototype commands.** `0x40` and `0x41` point to documents that are not served, so bio enrollment is not sent as
+  `0x40` and nothing is deleted through `0x41`.
+- **`authenticatorConfig` without a `PIN`** is allowed by §6.11 on a key with no user verification; `ybkit` asks for a
+  `PIN` to be set.
+- **A deletion is confirmed after the `PIN`**, so that whose credential or which fingerprint can be shown. §6.5.2.1
+  lets a key expire an idle token after 30 seconds, and a slow answer may then be refused.
+- **Bio reset.** The page says what the command does on the Bio Multi-protocol Edition only; the model is not read
+  first.
+- **Nothing here was run against a key,** and no fingerprint key has been tried. Every test uses a fake card or `HID`
+  device; the `pinUvAuthParam`s they expect were computed with Python's `hmac`.
+
 ## Reading log
 
 | Date | What | Result |
@@ -669,3 +699,4 @@ after a certificate changes; certificate extensions.
 | 2026-12-29 | the sections of "Cryptography for the command line" | `OATH` password, `FIDO` `PIN` and credential list, `OpenPGP` `KDF` built over fake devices |
 | 2026-12-29 | the sections of "OpenPGP writes, certificates and attestation from the command line" | reset code, signature policy, touch, attestation and certificate subcommands built over fake devices; OpenPGP `set-retries` not served |
 | 2026-12-29 | the sections of "PIV management from the command line" | `PIV` management, key, certificate and object subcommands built over fake devices |
+| 2026-12-29 | the sections of "FIDO writes, the Bio reset and named OATH codes" | `FIDO` settings, credential deletion, fingerprints, `config reset` and named `OATH` codes built over fake devices |

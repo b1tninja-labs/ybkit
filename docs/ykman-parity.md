@@ -47,7 +47,7 @@ A row that names two needs has both.
 | `config usb --lock-code`, `config set-lock-code` (`--clear`) | `config usb --lock-code`, `config set-lock-code` | done | codes from standard input; `--generate` is not built |
 | `config nfc --enable`, `--disable`, `--restrict` | | needs a specification | the pages disagree on the NFC write tag (`docs/sources.md`) |
 | `config mode` | | needs a specification | keys before the 5 series |
-| `config reset` | | not built | Bio Multi-protocol only; `yubico:bio-mpe` gives the bytes |
+| `config reset` | `config reset --reader` | done | Bio Multi-protocol only, over `CCID`; erases `FIDO` and `PIV`; asks `ERASE-YUBIKEY`; the key's model is not checked first |
 
 ## FIDO
 
@@ -57,11 +57,14 @@ A row that names two needs has both.
 | `fido reset` | `fido reset --device` | done | |
 | `fido access change-pin` | `fido access change-pin --device` | done | sets a PIN when none is set, after `SET-FIDO-PIN`; printable `ASCII` only |
 | `fido access change-pin --u2f` | | needs a specification | the `U2F` PIN of FIPS keys |
-| `fido access verify-pin`, `unlock`, `force-change`, `set-min-length` (`--rp-id`) | | not built | the `PIN/UV` protocols are there; `unlock`, `force-change` and `set-min-length` write, which the safety rule does not cover yet |
-| `fido config enable-ep-attestation`, `toggle-always-uv` | | not built | writes `authenticatorConfig`, which the safety rule does not cover yet |
+| `fido access verify-pin` | `fido access verify-pin --device` | done | `getPinToken`; one try if wrong |
+| `fido access force-change` | `fido access force-change --device` | done | needs a `PIN`; asks `FORCE-PIN-CHANGE` |
+| `fido access set-min-length` (`--rp-id`) | `fido access set-min-length <length> [--rp-id]... --device` | done | needs a `PIN`; 63 at most; it only goes up |
+| `fido access unlock` | | not built | keeps a token on the host |
+| `fido config enable-ep-attestation`, `toggle-always-uv` | the same words, `--device` | done | need a `PIN`; only a reset turns enterprise attestation off again |
 | `fido credentials list` | `fido credentials list --device` | done | asks for the PIN, takes one try if wrong; `--csv` is not built |
-| `fido credentials delete` | | not built | destroys a credential, which the safety rule does not cover yet |
-| `fido fingerprints add`, `list`, `delete`, `rename` | | not built | writes, which the safety rule does not cover yet; `list` needs no new cryptography |
+| `fido credentials delete` | `fido credentials delete <id> --device` | done | the whole id as listed; shows whose it is, then asks; `CTAP` 2.1 keys only |
+| `fido fingerprints add`, `list`, `delete`, `rename` | the same words, `--device` | done | never tried on a fingerprint key; `delete` and `rename` take the id from `list`, not a name; `CTAP` 2.1 keys only |
 
 ## OATH
 
@@ -76,8 +79,8 @@ A password-protected application is unlocked with its password, asked for on sta
 | `oath access remember`, `forget`, `--remember` | | not built | needs a store on the host |
 | `oath accounts list` | `oath accounts list --reader` | done | `--oath-type` and `--period` columns and `--show-hidden` are not built |
 | `oath accounts code` | `oath accounts code --reader` | done | every TOTP account that needs no touch |
-| `oath accounts code QUERY`, `--single` | | not built | |
-| `oath accounts code` of an HOTP or touch account | | library only | `calculate`; it moves the counter or waits for a touch |
+| `oath accounts code QUERY`, `--single` | the same words | done | a whole name takes that account alone; otherwise a part of the name, in either case |
+| `oath accounts code` of an HOTP or touch account | `oath accounts code <whole name>` | done | only when named in full; a `HOTP` code moves the counter; the empty `HOTP` challenge is inferred |
 | `oath accounts add` | `oath accounts add --reader` | done | Base32 secret from standard input, or `--generate` (printed once, after the write); issuer, type, hash, digits, period, touch and `--force`; no initial counter or PSKC output |
 | `oath accounts uri` | | needs a specification | `IANA` registers `otpauth` as provisional; no served document gives its fields |
 | `oath accounts delete` | `oath accounts delete --reader` | done | the whole name as listed, not a search |

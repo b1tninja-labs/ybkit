@@ -1,5 +1,6 @@
 //! `ybkit`: read a `YubiKey`'s device information and applications, change and unblock `PIN`s, and
-//! reset applications, set the `OATH` password and the `FIDO` `PIN`, and list `FIDO` credentials.
+//! reset applications, set the `OATH` password and the `FIDO` `PIN`, and list and delete `FIDO`
+//! credentials, among other things.
 //! `info --device` sends only `CTAPHID_INIT` and the device-information read;
 //! the other reads and each command that changes something are their own subcommands (`admin`).
 //!

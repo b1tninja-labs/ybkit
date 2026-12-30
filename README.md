@@ -25,12 +25,15 @@ On Linux the device is the key's `/dev/hidrawN`.
     ybkit openpgp info --reader <name>
     ybkit piv info --reader <name>
     ybkit oath info --reader <name>
-    ybkit oath accounts list|code --reader <name>
+    ybkit oath accounts list --reader <name>
+    ybkit oath accounts code [<query>] [--single] --reader <name>
     ybkit otp info --reader <name>
     ybkit fido info --device <path or Windows instance id>
 
-None writes a setting. `oath accounts code` computes TOTP codes only and skips accounts that need a touch. When the
-OATH application has a password, `list` and `code` ask for it. `fido info` shows the PIN tries left. These have been
+None writes a setting. `oath accounts code` computes TOTP codes and skips HOTP accounts and accounts that need a
+touch, unless the query is the account's whole name: an HOTP code **moves the key's counter on**, and a touch account
+waits for a touch. A query otherwise matches a part of a name. `--single` wants exactly one account and prints only its
+code. When the OATH application has a password, `list` and `code` ask for it. `fido info` shows the PIN tries left. These have been
 tested against fake devices only.
 
 ## Passwords, the FIDO PIN and credentials
@@ -47,6 +50,21 @@ Before `oath access change` sends anything it asks for a word (`SET-OATH-PASSWOR
 commands show the PIN tries left before asking, send the PIN once and never retry. A FIDO PIN must be printable ASCII
 here.
 
+## FIDO settings, credentials and fingerprints
+
+    ybkit fido access verify-pin --device <path or instance id>
+    ybkit fido access force-change --device <...>
+    ybkit fido access set-min-length <length> [--rp-id <id>]... --device <...>
+    ybkit fido config toggle-always-uv --device <...>
+    ybkit fido config enable-ep-attestation --device <...>
+    ybkit fido credentials delete <credential id> --device <...>
+    ybkit fido fingerprints list|add <name>|delete <id>|rename <id> <name> --device <...>
+
+All need a FIDO PIN, ask for it once and never retry. Those that change a setting or erase or overwrite something ask
+for a word first. Some cannot be taken back: the minimum PIN length **only goes up**, enterprise attestation stays
+enabled, and a deleted credential is gone; only `fido reset`, which erases every credential, undoes the first two.
+The fingerprint commands have **never been tried on a fingerprint key**.
+
 The cryptography comes from the `RustCrypto` crates and is in `ybkit-cli` alone; the library `ybkit` has no
 dependencies.
 
@@ -57,6 +75,10 @@ dependencies.
     ybkit piv change-pin|change-puk|unblock-pin|reset --reader <name>
     ybkit oath reset --reader <name>
     ybkit fido reset --device <path or Windows instance id>
+    ybkit config reset --reader <name>
+
+`config reset` is the device-wide reset of the YubiKey Bio Multi-protocol Edition: it **erases FIDO and PIV together**,
+after the word `ERASE-YUBIKEY`. Yubico describes it for that edition only.
 
 The reader or device is always named. PINs are read from standard input, one per line, and **are visible as you type
 them**. A reset asks for a word first (`ERASE-OPENPGP`, `ERASE-PIV`, `ERASE-OATH`, `ERASE-FIDO`) and cannot be undone.

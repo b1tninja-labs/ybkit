@@ -1,6 +1,7 @@
 //! The reads over `CCID`: device information, `PIV`, `OATH` and `OTP`. None sends a `PIN`, a
 //! management key or anything that writes; a protected `OATH` application is unlocked with its
-//! password first.
+//! password first. The one thing that changes is a `HOTP` counter, when the code of an account
+//! named in full is asked for.
 
 use std::fmt::Write as _;
 use std::num::NonZeroU64;
@@ -334,13 +335,78 @@ fn period(name: &[u8]) -> Option<NonZeroU64> {
     std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
+/// Which accounts `oath accounts code` was asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wanted<'a> {
+    /// A whole name, or a part of names in either case.
+    pub query: Option<&'a str>,
+    /// Exactly one account, and only its code.
+    pub single: bool,
+}
+
+/// What `CALCULATE ALL` made of the accounts asked for. A query that is a whole name takes that
+/// account alone.
+fn select_accounts(
+    mut all: Vec<(Vec<u8>, Outcome)>,
+    wanted: Wanted<'_>,
+) -> Result<Vec<(Vec<u8>, Outcome)>, String> {
+    if let Some(query) = wanted.query {
+        if all.iter().any(|(name, _)| name == query.as_bytes()) {
+            all.retain(|(name, _)| name == query.as_bytes());
+        } else {
+            let query = query.to_lowercase();
+            all.retain(|(name, _)| {
+                String::from_utf8_lossy(name)
+                    .to_lowercase()
+                    .contains(&query)
+            });
+            if all.is_empty() {
+                return Err("no OATH account matches".to_owned());
+            }
+        }
+    }
+    if wanted.single && all.len() != 1 {
+        let names: Vec<String> = all.iter().map(|(name, _)| shown(name)).collect();
+        return Err(format!(
+            "--single needs exactly one account; {} match: {}",
+            all.len(),
+            names.join(", ")
+        ));
+    }
+    Ok(all)
+}
+
+/// `CALCULATE` for one account over `challenge`, truncated.
+fn calculate(
+    card: &mut dyn Transmit,
+    name: &[u8],
+    challenge: &[u8],
+    more: &[u8],
+) -> Result<response::Code, String> {
+    let one = oath::command::calculate(name, challenge, Form::Truncated)
+        .map_err(|error| error.to_string())?;
+    let data = expect(card, &apdu(&one, false)?, more, "OATH calculate")?;
+    response::parse_calculate(&data).map_err(|error| format!("OATH calculate: {error}"))
+}
+
 /// `CALCULATE ALL` calculates no `HOTP` credential and none that needs a touch (`ykoath§CALCULATE
 /// ALL INSTRUCTION`). Those it did calculate are time-based, so one whose name gives another period
 /// is calculated again with `CALCULATE` (`yubico:oath-commands§Calculate All`).
-pub fn oath_code(reader: &str, host: &mut impl Host) -> Result<String, String> {
+///
+/// An account named in full is calculated even so: with `CALCULATE`, once. The pages give no
+/// challenge for a `HOTP` account, which counts for itself, so an empty one is sent.
+pub fn oath_code(reader: &str, wanted: Wanted<'_>, host: &mut impl Host) -> Result<String, String> {
     let default = NonZeroU64::new(DEFAULT_PERIOD).ok_or("no default period")?;
     let more = apdu(&ybkit::oath::command::send_remaining(), false)?;
-    unlocked(reader, host, |card, now| {
+    if let Some(query) = wanted.query {
+        host.say(&format!(
+            "If {} is the whole name of an HOTP account, its counter moves on. If that account needs \
+             a touch, touch the key when it blinks.",
+            query.escape_debug()
+        ));
+    }
+    let mut counted = false;
+    let text = unlocked(reader, host, |card, now| {
         let challenge = oath::command::time_step(now, default);
         let request = oath::command::calculate_all(&challenge, Form::Truncated)
             .map_err(|error| error.to_string())?;
@@ -349,29 +415,54 @@ pub fn oath_code(reader: &str, host: &mut impl Host) -> Result<String, String> {
         let all = response::parse_calculate_all(&data)
             .map_err(|error| format!("OATH calculate all: {error}"))?;
         let mut lines = Vec::new();
-        for (name, outcome) in all {
+        for (name, outcome) in select_accounts(all, wanted)? {
+            let exact = wanted.query.is_some_and(|query| name == query.as_bytes());
+            let time = oath::command::time_step(now, period(&name).unwrap_or(default));
             let code = match outcome {
-                Outcome::Hotp { .. } => "HOTP, not calculated".to_owned(),
-                Outcome::TouchRequired { .. } => "needs a touch, not calculated".to_owned(),
-                Outcome::Calculated(mut code) => {
-                    if let Some(other) = period(&name).filter(|&other| other != default) {
-                        let challenge = oath::command::time_step(now, other);
-                        let one = oath::command::calculate(&name, &challenge, Form::Truncated)
-                            .map_err(|error| error.to_string())?;
-                        let data = expect(card, &apdu(&one, false)?, &more, "OATH calculate")?;
-                        code = response::parse_calculate(&data)
-                            .map_err(|error| format!("OATH calculate: {error}"))?;
-                    }
-                    code.decimal()
-                        .ok_or("OATH calculate: the answer is not a truncated code")?
+                Outcome::Hotp { .. } if exact => {
+                    counted = true;
+                    Some(calculate(card, &name, &[], &more)?)
+                }
+                Outcome::TouchRequired { .. } if exact => {
+                    Some(calculate(card, &name, &time, &more)?)
+                }
+                Outcome::Calculated(_) if period(&name).is_some_and(|other| other != default) => {
+                    Some(calculate(card, &name, &time, &more)?)
+                }
+                Outcome::Calculated(code) => Some(code),
+                Outcome::Hotp { .. } | Outcome::TouchRequired { .. } if wanted.single => {
+                    return Err(format!(
+                        "{} is an HOTP or touch account: give its whole name; nothing was \
+                         calculated",
+                        shown(&name)
+                    ));
+                }
+                Outcome::Hotp { .. } => None,
+                Outcome::TouchRequired { .. } => {
+                    lines.push(format!("{}  needs a touch, not calculated", shown(&name)));
+                    continue;
                 }
             };
-            lines.push(format!("{}  {code}", shown(&name)));
+            let code = match code {
+                Some(code) => code
+                    .decimal()
+                    .ok_or("OATH calculate: the answer is not a truncated code")?,
+                None => "HOTP, not calculated".to_owned(),
+            };
+            lines.push(if wanted.single {
+                code
+            } else {
+                format!("{}  {code}", shown(&name))
+            });
         }
         Ok(if lines.is_empty() {
             "no OATH account".to_owned()
         } else {
             lines.join("\n")
         })
-    })
+    })?;
+    if counted {
+        host.say("that was an HOTP code: the key's counter has moved on");
+    }
+    Ok(text)
 }
