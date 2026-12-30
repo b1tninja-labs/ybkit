@@ -710,3 +710,24 @@ Choices and inferences:
 | 2026-12-29 | the sections of "OpenPGP writes, certificates and attestation from the command line" | reset code, signature policy, touch, attestation and certificate subcommands built over fake devices; OpenPGP `set-retries` not served |
 | 2026-12-29 | the sections of "PIV management from the command line" | `PIV` management, key, certificate and object subcommands built over fake devices |
 | 2026-12-29 | the sections of "FIDO writes, the Bio reset and named OATH codes" | `FIDO` settings, credential deletion, fingerprints, `config reset` and named `OATH` codes built over fake devices |
+
+## Checks on what is stored and typed
+
+Read 2026-12-29.
+
+| Source | Sections | Used for |
+|---|---|---|
+| `rfc` `RFC5280` | §4.1 (one held erratum, not applied) | the shape a file must have to be stored as a certificate |
+| `rfc` `RFC5480` | §2.2 | a point starts `04`, or `02` and `03` when compressed; a compressed one is refused on import |
+| `yubico:piv-commands` | Table 1, Table 2 | the metadata of `9B` holds the touch policy |
+| `yubico:piv-extensions` | §GET METADATA, §TOUCH POLICY | its tag and values |
+
+Choices and inferences:
+
+- **A certificate object** is taken as `70` with a certificate, then at most `71 00` and an empty `FE`, and `7F21` in
+  the secure messaging signer's. A compressed certificate cannot be looked into and is refused.
+- **A signature** the card returns is verified against the public key before a certificate is stored or a request is
+  printed: below firmware 5.3 that key is only the one of the file given.
+- **Which characters of a name are unprintable** is a list in `names.rs`: controls, spaces other than `20`, and
+  format, bidirectional and filler characters.
+

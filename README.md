@@ -152,7 +152,9 @@ use `| Set-Content -Encoding ascii <file>`. These have been tested against fake 
     ybkit oath accounts rename <name> <new name> --reader <name>
 
 Each asks for a word before it writes (`add` only with `--force`). Lock codes (32 hexadecimal digits) and Base32 secrets
-are read from standard input; `oath accounts add --generate` makes a secret instead and prints it once. `config usb` will not leave both FIDO applications disabled, since `ybkit` writes
+are read from standard input; a change from one lock code to another asks for the current one twice and ends in an
+error, since nothing can show that it took. Account names are listed as `delete` and `rename` take them; one with
+unprintable characters is listed as `(escaped) ...` and no command acts on it. `oath accounts add --generate` makes a secret instead and prints it once. `config usb` will not leave both FIDO applications disabled, since `ybkit` writes
 configuration only through them. When the OATH application has
 a password, the account commands ask for it. `config nfc` and `otpauth://` input are not supported. Tested
 against fake devices only.

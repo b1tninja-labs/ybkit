@@ -144,7 +144,7 @@ inferred bytes are listed in `docs/sources.md`, "PIV management from the command
 | `piv keys export` (`--verify`) | `piv keys export` | done | from 5.3; no `--verify` |
 | `piv certificates export` | the same words | done | compressed certificates are not read |
 | `piv certificates import`, `delete` | the same words | done | the CHUID is not updated; the form of a deletion is inferred |
-| `piv certificates generate`, `request` | the same words | done | version 1, no extensions; SHA-256, or SHA-384 for P-384; the signature is not verified |
+| `piv certificates generate`, `request` | the same words | done | version 1, no extensions; SHA-256, or SHA-384 for P-384; the signature is verified before anything is stored |
 | `piv objects export`, `import` | the same words | done | `export` of a PIN-protected object needs a new file |
 | `piv objects generate` | | needs a specification | the served pages do not give the encoding of the CHUID's FASC-N or fix the CCC's contents |
 
