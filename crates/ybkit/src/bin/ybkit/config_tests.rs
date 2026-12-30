@@ -342,11 +342,13 @@ fn a_lock_code_is_set_changed_and_cleared() {
 
     let locked = info(0x023f, 5, 0, 1);
     let mut key = fake(
-        &["SET-LOCK-CODE", OLD, NEW, NEW],
+        &["SET-LOCK-CODE", OLD, OLD, NEW, NEW],
         &[locked.clone(), locked.clone()],
     );
-    let said = go("set-lock-code --device d --lock-code", &mut key).unwrap();
-    assert!(said.contains("cannot show which code"));
+    // The key reports a lock before and after, so nothing shows that the change took.
+    let error = go("set-lock-code --device d --lock-code", &mut key).unwrap_err();
+    assert!(error.contains("NOT verified"), "{error}");
+    assert!(error.contains("Keep both"), "{error}");
     let mut expected = vec![36, 0x0b, 16];
     expected.extend(OLD_BYTES);
     expected.extend([0x0a, 16]);
@@ -360,6 +362,17 @@ fn a_lock_code_is_set_changed_and_cleared() {
     expected.extend([0x0a, 16]);
     expected.extend([0; 16]);
     assert_eq!(written(&key), expected);
+}
+
+#[test]
+fn the_current_lock_code_of_a_change_is_typed_twice() {
+    let locked = info(0x023f, 5, 0, 1);
+    let typed = ["SET-LOCK-CODE", OLD, NEW, NEW, NEW];
+    let mut key = fake(&typed, &[locked.clone(), locked]);
+    let error = go("set-lock-code --device d --lock-code", &mut key).unwrap_err();
+    assert!(error.contains("two current lock codes differ"), "{error}");
+    assert_eq!(key.log.borrow().opened, Vec::<String>::new());
+    assert!(!error.contains(OLD) && !error.contains(NEW), "{error}");
 }
 
 #[test]

@@ -44,7 +44,7 @@ const USAGE: &str = "usage:
                    [--touch-eject|--no-touch-eject] [--remote-wakeup|--no-remote-wakeup] [--lock-code]
   ybkit config set-lock-code --device <...> [--lock-code] [--clear]
 Applications: otp u2f openpgp piv oath fido2.
---lock-code asks for the current lock code. Lock codes are 32 hexadecimal digits on standard input.";
+--lock-code asks for the current lock code (twice to change it; that change cannot be verified). Lock codes are 32 hexadecimal digits on standard input.";
 
 const NFC: &str = "config nfc is not supported: the served Yubico pages give two different tags for \
                    writing the NFC applications, so ybkit writes neither. `info` shows what is \
@@ -387,7 +387,12 @@ fn set_lock_code(args: &[&str], host: &mut impl Host) -> Result<String, String> 
         )?;
     }
     let unlock = if current {
-        Some(ask_lock(host, "Current lock code")?)
+        let code = ask_lock(host, "Current lock code")?;
+        // Nothing can show afterwards that a change took, so a mistyped code is caught here.
+        if !clear && ask_lock(host, "Current lock code again")? != code {
+            return Err("the two current lock codes differ; nothing was sent".to_owned());
+        }
+        Some(code)
     } else {
         None
     };
@@ -463,15 +468,17 @@ fn session(
                 .to_owned(),
         );
     }
-    // A change from one lock code to another reads the same before and after.
-    Ok(
-        if request.set_lock.is_some() && before.locked == expected.locked {
-            "the lock code change was sent; the key reports a lock, but cannot show which code"
-                .to_owned()
-        } else {
-            "the key reports the new configuration; unplug it and plug it in again".to_owned()
-        },
-    )
+    // A change from one lock code to another reads the same before and after, and no page says
+    // what the write answers, so it is not reported as done.
+    if request.set_lock.is_some_and(|new| new != [0; LOCK_LENGTH]) && before.locked != Some(false) {
+        return Err(
+            "the lock code change was sent once, and is NOT verified: the key reports a lock \
+             before and after, and cannot show which code it holds. Keep both the old and the new \
+             code until a `config usb --lock-code` that changes a setting shows which one it takes"
+                .to_owned(),
+        );
+    }
+    Ok("the key reports the new configuration; unplug it and plug it in again".to_owned())
 }
 
 fn read(device: &mut (impl Read + Write), channel: u32) -> Result<DeviceInfo, String> {
