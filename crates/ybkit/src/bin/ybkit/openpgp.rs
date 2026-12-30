@@ -2,6 +2,7 @@
 //! `gpgkit`'s; section numbers are those of `gnupg:openpgp-card`.
 
 pub mod manage;
+pub mod retries;
 
 use std::fmt::Write as _;
 

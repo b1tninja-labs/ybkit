@@ -6,17 +6,19 @@
 
 use std::fmt::Write as _;
 
-use ybkit::otp::config::{
-    ACCESS_CODE_LENGTH, ConfigSlot, KEY_LENGTH, SlotConfig, UID_LENGTH, configure, crc,
-};
+use ybkit::otp::config::{ACCESS_CODE_LENGTH, ConfigSlot, KEY_LENGTH, SlotConfig, UID_LENGTH, crc};
 use ybkit::otp::program::{self, HMAC_KEY_LENGTH, RESPONSE_LENGTH};
 use ybkit::otp::status::{Status, read_status};
 use ybkit::{Command, otp};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::admin::{self, Host, USAGE, apdu, ask, ask_new, confirm, exchange, select};
+use crate::admin::{self, Host, USAGE, apdu, ask, confirm, exchange, select};
 use crate::oath::exchange_secret;
 use crate::pcsc::Transmit;
+
+mod slot;
+
+use slot::{Protection, SWITCHES};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Verb {
@@ -40,25 +42,15 @@ impl<'a> Options<'a> {
     /// `None` for a word the verb does not take, one given twice or a missing value.
     fn parse(verb: Verb, mut words: &[&'a str]) -> Option<Self> {
         let switches: &[&str] = match verb {
-            Verb::Chalresp => &[
-                "--generate",
-                "--touch",
-                "--full-challenge",
-                "--new-access-code",
-            ],
-            Verb::Hotp => &["--no-enter", "--new-access-code"],
-            Verb::Yubiotp => &[
-                "--generate-private-id",
-                "--generate-key",
-                "--no-enter",
-                "--new-access-code",
-            ],
+            Verb::Chalresp => &["--generate", "--touch", "--full-challenge"],
+            Verb::Hotp => &["--no-enter"],
+            Verb::Yubiotp => &["--generate-private-id", "--generate-key", "--no-enter"],
             Verb::Calculate => &[],
         };
         let mut options = Self::default();
         while let [word, rest @ ..] = words {
             words = rest;
-            if switches.contains(word) {
+            if switches.contains(word) || verb != Verb::Calculate && SWITCHES.contains(word) {
                 if options.switches.contains(word) {
                     return None;
                 }
@@ -90,20 +82,17 @@ impl<'a> Options<'a> {
 pub fn run(verb: &str, words: &[&str], host: &mut impl Host) -> Result<String, String> {
     let usage = || format!("usage:\n{USAGE}");
     let verb = match verb {
+        "delete" => return slot::delete(words, host),
+        "swap" => return slot::swap(words, host),
+        "settings" => return slot::settings(words, host),
+        "ndef" => return slot::ndef(words, host),
         "chalresp" => Verb::Chalresp,
         "hotp" => Verb::Hotp,
         "yubiotp" => Verb::Yubiotp,
         "calculate" => Verb::Calculate,
         _ => return Err(usage()),
     };
-    let [slot, words @ ..] = words else {
-        return Err(usage());
-    };
-    let (slot, number) = match *slot {
-        "1" => (ConfigSlot::One, 1),
-        "2" => (ConfigSlot::Two, 2),
-        _ => return Err(usage()),
-    };
+    let (slot, number, words) = parse_slot(words).ok_or_else(usage)?;
     let options = Options::parse(verb, words).ok_or_else(usage)?;
     let reader = options.reader.ok_or_else(usage)?;
     if verb == Verb::Calculate {
@@ -111,6 +100,15 @@ pub fn run(verb: &str, words: &[&str], host: &mut impl Host) -> Result<String, S
         return calculate(slot, number, challenge, reader, host);
     }
     write(verb, slot, number, &options, reader, host)
+}
+
+/// The slot the words start with, and the words after it.
+fn parse_slot<'w, 'a>(words: &'w [&'a str]) -> Option<(ConfigSlot, u8, &'w [&'a str])> {
+    let [word, rest @ ..] = words else {
+        return None;
+    };
+    let (slot, number) = slot::slot_named(word)?;
+    Some((slot, number, rest))
 }
 
 /// Hexadecimal, spaces allowed. The bytes can be a secret, so they are wiped when dropped.
@@ -250,6 +248,8 @@ fn write(
     } else {
         ""
     };
+    let protection =
+        Protection::new(|word| options.has(word)).ok_or_else(|| format!("usage:\n{USAGE}"))?;
     confirm(
         host,
         &format!("OVERWRITE-SLOT-{number}"),
@@ -258,28 +258,16 @@ fn write(
              {reader}. Yubico says writing over USB CCID is disabled after firmware 5.{inferred}"
         ),
     )?;
-    let locks = options.has("--new-access-code");
-    if locks {
-        confirm(
-            host,
-            &format!("LOCK-SLOT-{number}"),
-            "A slot with an access code can be written again only by giving that code. ybkit \
-             cannot give it: you will need another tool, and the code.",
-        )?;
-    }
+    protection.confirm(number, host)?;
     let (mut config, generated) = configuration(verb, options, host)?;
-    if locks {
-        let typed = ask_new(host, "access code (12 hexadecimal digits)", |typed| {
-            access_code(typed).map(drop)
-        })?;
-        config.access_code = *access_code(&typed)?;
-    }
-    let mut request = configure(slot, &config, crc);
+    let codes = protection.ask(host)?;
+    config.access_code = *codes.stored;
+    let mut request = ybkit::otp::slot::write(slot, &config, crc, codes.current.as_deref());
     config.key.zeroize();
     config.uid.zeroize();
     config.access_code.zeroize();
     let mut sent = false;
-    let done = send_write(reader, &request, host, &mut sent);
+    let done = send_write(reader, &request, host, &mut sent, &|_| Ok(()));
     request.data.zeroize();
     let done = done.map_err(|error| {
         if sent && !generated.is_empty() {
@@ -324,12 +312,15 @@ fn send_write(
     request: &Command,
     host: &mut impl Host,
     sent: &mut bool,
+    allowed: &dyn Fn(Status) -> Result<(), String>,
 ) -> Result<String, String> {
     let read = apdu(&read_status(), false)?;
     host.with_card(reader, &mut |card| {
         select_otp(card)?;
         let before = exchange(card, &read, "read OTP status")?;
-        let before = status(before, "read OTP status")?.sequence;
+        let before = status(before, "read OTP status")?;
+        allowed(before)?;
+        let before = before.sequence;
         let what = "write the OTP slot";
         *sent = true;
         let after = exchange_secret(card, request.clone(), what)

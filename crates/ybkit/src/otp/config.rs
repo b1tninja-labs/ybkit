@@ -223,8 +223,7 @@ impl ConfigSlot {
 /// **overwrites whatever the slot holds**, keys included, and nothing can read the old one back.
 ///
 /// `crc` is as for [`SlotConfig::encode`]. The manual says configuring over `USB` `CCID` is disabled
-/// after firmware 5. How to present the access code of an already protected slot is not in anything
-/// read, so it is not built. The command's `data` holds the secrets in clear; its `Debug` does not
+/// after firmware 5. For an already protected slot see [`write`](super::slot::write). The command's `data` holds the secrets in clear; its `Debug` does not
 /// show them.
 #[must_use]
 pub fn configure(

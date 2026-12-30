@@ -231,6 +231,12 @@ mod otp_write;
 #[path = "openpgp_manage_tests.rs"]
 mod openpgp_manage;
 
+#[path = "otp_slot_tests.rs"]
+mod otp_slot;
+
+#[path = "openpgp_retries_tests.rs"]
+mod openpgp_retries;
+
 fn go(words: &str, fake: &mut Fake) -> Result<String, String> {
     let words: Vec<&str> = words.split(' ').collect();
     run(&words, fake)

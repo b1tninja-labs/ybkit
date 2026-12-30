@@ -119,10 +119,9 @@ pub fn modhex_decode(text: &str) -> Option<Vec<u8>> {
 
 /// The `CCID` request for the `HMAC-SHA1` of `challenge` under a slot's secret; it writes nothing.
 ///
-/// **This `APDU` is inferred**: `ykdef` gives the slot bytes `30` and `38`, `yubico:otp-commands`
-/// says almost all `OTP` commands go through one `APDU` told apart by the first parameter, and
-/// `yubico:otp-configure-slot` shows its `INS`. No page served shows this request. The challenge is
-/// sent as given, not padded. `None` unless it is 1 to 64 bytes.
+/// `yubico:otp-challenge-response§Command APDU info`: `00 01`, `P1` `30` or `38`, then the
+/// challenge, of at most 64 bytes. It is sent as given, not padded. `None` unless it is 1 to 64
+/// bytes.
 #[must_use]
 pub fn calculate(slot: ConfigSlot, challenge: &[u8]) -> Option<Command> {
     if challenge.is_empty() || challenge.len() > CHALLENGE_LENGTH {

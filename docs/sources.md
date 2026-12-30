@@ -132,8 +132,8 @@ command data is the other reading. Not checked against a device.
 
 **OTP** (`otp/status.rs`, `otp/config.rs`): `ykdef` (whole header), `otp-commands§Status structure`,
 `otp-read-status§Read status`, `otp-configure-slot§Configure slot`. The caller supplies the CRC, computed over the
-first 50 bytes (a reading of "all fields"). The touch level stays two raw bytes. HID framing and presenting an
-existing access code are not built. The manual says `CCID` configuration is disabled from firmware 5, so the builder
+first 50 bytes (a reading of "all fields"). The touch level stays two raw bytes. HID framing is not built; presenting
+an existing access code was added later (`otp/slot.rs`). The manual says `CCID` configuration is disabled from firmware 5, so the builder
 may not work on current keys.
 
 **PIV** (`piv/`): `piv-extensions`, `piv-attestation`, and `nist:sp800-166§9.1` for the `81`/`82` length forms. That
@@ -548,7 +548,7 @@ Choices and inferences:
   `LIST` or rename; a refused password or a wrong proof sends nothing after it.
 - **`--generate`** makes a secret as long as the hash output (`rfc` `RFC6238` §5.1; `RFC4226` §4, R6, asks at least
   128 bits and recommends 160) and prints it once, after the card takes it, as `otp` `--generate` does.
-- **`otpauth` URIs** are not read: no served document gives the format. Importing one that does would allow it.
+- **`otpauth` URIs** are read as `yubico:oath-uri-format` lays them out ("Slot, OATH URI and OpenPGP retry commands").
 - **Nothing here was run against a key.** Every test uses a fake card or `HID` device.
 
 ## OTP slot writes and challenge-response
@@ -569,7 +569,6 @@ Inferred, stated by no page read:
 - **Where an `HMAC-SHA1` challenge-response secret goes.** `ykdef` gives "key field + first 4 of `UID` field" for
   `OATH-HOTP` only. The same split is used.
 - **The counter of a new `HOTP` slot.** The two bytes of `uid` after the secret are left zero, taken to start it at 0.
-- **The challenge-response request** `00 01 30|38 00 Lc <challenge>`, unpadded: no served page shows it.
 - **`ModHex` nibble order:** the first character of a pair is the high half.
 - **An access code of zeros** is taken to mean none, and is refused as a new code.
 - **The configuration `CRC`**, as before (see "Gaps").
@@ -577,10 +576,60 @@ Inferred, stated by no page read:
 Choices: every write sets `EXTFLAG_SERIAL_API_VISIBLE` alone among the extended flags; `CFGFLAG_HMAC_LT64` is set unless
 `--full-challenge`; `CR` is appended unless `--no-enter`.
 
-Not built, for want of a page: `static` (no page maps a password or a keyboard layout to the fields), `delete`, `swap`,
-`settings` (the update), `ndef`, presenting an existing access code, and `HID` reports. The pages `otp-commands` links
-for swap, update, challenge-response and NDEF, and `application-otp/hid.html`, `slots.html` and `modhex.html`, would
-settle these if imported. Nothing here was run against a key.
+Not built here: `static` (no page maps a password or a keyboard layout to the fields) and `HID` reports. The rest is in
+"Slot, OATH URI and OpenPGP retry commands" below. Nothing here was run against a key.
+
+## Slot, OATH URI and OpenPGP retry commands
+
+Read 2026-12-29 for `crates/ybkit/src/otp/slot.rs`, and `otp_write/slot.rs`, `oath_accounts/uri.rs` and
+`openpgp/retries.rs` under `crates/ybkit/src/bin/ybkit/`. No implementation source beyond `ykdef`, and nothing was run
+against a key.
+
+| Source | Used for |
+|---|---|
+| `yubico:otp-swap-slots` | `00 01 06 00`, no data; firmware 2.3.2; the example's sequence number rises |
+| `yubico:otp-update-slot` | `P1` `04`/`05`, 52 bytes, firmware 2.3, the slot must allow updates, the flags that may change |
+| `yubico:otp-program-ndef`, `otp-ndef`, `otp-read-ndef` | `P1` `08`/`09`, length, type `55`, 54 bytes, access code; identifier `02`; firmware 3 and 5 |
+| `yubico:ykdef` | `ndef_st`, `config_st`, the update masks, `CFGFLAG_PACING_10MS`/`20MS` |
+| `yubico:otp-api-slot-configure-base`, `otp-api-delete-slot` | the present access code after the 52 bytes (size 58, offset 52); deletion is an empty configuration |
+| `yubico:otp-access-codes` | a code not given again is removed; zeros mean none; a slot without one accepts any |
+| `yubico:otp-challenge-response` | `00 01 30`/`38`, at most 64 bytes, 20 bytes back: what was inferred before, unchanged |
+| `yubico:oath-uri-format` | `otpauth://totp|hotp/issuer:account?secret=...` and its parameters |
+| `yubico:openpgp-pin-retries` | `00 f1 00 00` (three version bytes), `00 20 00 83`, `00 f2 00 00 03 <user> <reset> <admin>`; `ykneo-openpgp` 1.0.7 |
+
+Where the pages disagree:
+
+- **Update.** `otp-update-slot` leaves out the fixed size, gives the configuration flags two bytes and says not to set the
+  access code. `ykdef` and `otp-api-slot-configure-base` give one byte each for size and flags, and `otp-access-codes`
+  changes a code by an update. The last three are followed.
+- **`NDEF` on a protected slot.** `otp-program-ndef` has a field for the current code; `otp-access-codes` says the call
+  fails even with the right one. The field is sent as zeros and no code is taken.
+
+Inferred, stated by no page read:
+
+- **Deletion** is `00 01 01|03 00 34` and 52 zero bytes, `CRC` field included.
+- **The `NDEF` identifier `04`** is `https://`, from the `otp-read-ndef` example. Other prefixes are refused. That the
+  sequence number rises on an `NDEF` write is assumed; a write that leaves it is reported as unconfirmed.
+- **`set-retries` on a YubiKey 4 or 5.** The page is about the NEO's applet. `ybkit` goes on when `F1` answers three
+  bytes of at least 1.0.7, and says it is inferred. A card with derived (`KDF`) PINs is refused: what a reset to the
+  default PINs leaves there is not known.
+- **A `HOTP` counter of 0** is the same as no initial counter. Any other is refused: `ykoath` does not give the order of
+  the four bytes.
+
+Choices: `settings` turns off whatever is not named, but always keeps the serial number readable through the `API` and
+the slot updatable. `ykdef`'s pacing bits are the challenge-response bits for short challenges and touch, so `settings`
+says so before it writes. A present access code given alone is written back and typed twice. `set-retries` takes 1 to 99.
+An unknown `otpauth` parameter is refused.
+
+Left out, because a wrong byte could lock someone out:
+
+- **`config mode`** (keys before the 5 series). `u2f-set-legacy-config` gives `00 40 00 00` and four bytes but names
+  neither the application nor the `CTAPHID` command that carries it, and `40` is also the `Echo` inner command. `ykdef`
+  gives slot `11` and `device_config_st`, but no page shows that `APDU`. The page numbers the eject bytes wrongly and
+  the two differ on the unit of the eject time.
+- **`fido access change-pin --u2f`** (YubiKey 4 FIPS). `u2f-commands` wraps the command of `u2f-set-pin` in a short
+  `00 03 00 00 len`, and `fido:u2f-hid-protocol-1.2§2` requires extended length over `HID`; the page's own echo example
+  has a wrong length. Three wrong tries block the application, and a reset ends FIPS mode for good.
 
 ## OpenPGP writes, certificates and attestation from the command line
 
@@ -599,8 +648,7 @@ used through its public interface.
 
 Choices and inferences:
 
-- **`set-retries` for OpenPGP is not built.** `yubico search` turned up the `PIV` command only, and
-  `gnupg:openpgp-card` has none.
+- **`set-retries` for OpenPGP** is Yubico's own command: "Slot, OATH URI and OpenPGP retry commands" below.
 - **Attestation asks for no PIN unless `--verify` is given.** The pages name none. Which of the three references a key
   wants, if any, is left to the person.
 - **`FC` is written like the certificate,** with `P1` `P2` set to `00 FC`, and held to what the card announces for

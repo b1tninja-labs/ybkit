@@ -817,7 +817,7 @@ fn a_word_that_is_not_a_command_is_refused() {
         "openpgp keys attest sig --verify root",
         "openpgp keys set-touch sig maybe",
         "openpgp set-signature-policy sometimes",
-        "openpgp set-retries 3 3 3",
+        "openpgp set-retries 3 3",
     ] {
         let mut fake = Fake::new(&[], &[]);
         let error = go(&format!("{words} --reader R"), &mut fake).unwrap_err();

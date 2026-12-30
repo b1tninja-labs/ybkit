@@ -487,3 +487,111 @@ fn an_option_without_its_value_does_not_take_the_next_flag() {
         assert_eq!(card.opened.len(), 0, "{words}");
     }
 }
+
+/// The secret of `yubico:oath-uri-format§Examples`, and its ten bytes.
+const URI_SECRET: &str = "JBSWY3DPEHPK3PXP";
+const URI_KEY: &[u8] = b"Hello!\xde\xad\xbe\xef\0\0\0\0";
+
+#[test]
+fn a_uri_is_written_as_its_fields_say() {
+    for (uri, name, type_byte, digits) in [
+        (
+            "otpauth://totp/Example:alice@google.com?secret=JBSWY3DPEHPK3PXP&issuer=Example",
+            "Example:alice@google.com",
+            0x21,
+            6,
+        ),
+        (
+            "otpauth://totp/ACME%20Co%3A%20john?issuer=ACME%20Co&secret=JBSWY3DPEHPK3PXP\
+             &algorithm=SHA256&digits=8&period=60",
+            "60/ACME Co:john",
+            0x22,
+            8,
+        ),
+        (
+            "otpauth://hotp/john?secret=JBSWY3DPEHPK3PXP&counter=0&algorithm=SHA512&digits=7",
+            "john",
+            0x13,
+            7,
+        ),
+        (
+            "otpauth://totp/john?secret=JBSWY3DPEHPK3PXP&issuer=Other",
+            "Other:john",
+            0x21,
+            6,
+        ),
+    ] {
+        let put = command(
+            0x01,
+            &[
+                &entry(0x71, name.as_bytes()),
+                &entry(0x73, &[&[type_byte, digits][..], URI_KEY].concat()),
+            ],
+        );
+        let mut card = fake(&[uri], &[selected(FIVE), listed(&[]), OK.to_vec()]);
+        let said = go("add --uri --reader r", &mut card).unwrap();
+        assert_eq!(card.sent, [SELECT.to_vec(), LIST.to_vec(), put], "{uri}");
+        assert_eq!(card.asked, [0]);
+        let shown = format!("{said}\n{}", card.said.join("\n"));
+        assert!(!shown.contains(URI_SECRET), "{shown}");
+    }
+}
+
+#[test]
+fn a_uri_that_overwrites_is_confirmed_after_it_is_read() {
+    let uri = "otpauth://totp/a?secret=JBSWY3DPEHPK3PXP";
+    let mut card = fake(&[uri, "OVERWRITE-OATH"], &[selected(FIVE), OK.to_vec()]);
+    go("add --uri --force --reader r", &mut card).unwrap();
+    assert_eq!(card.sent.len(), 2);
+    let mut card = fake(&[uri, "no"], &[]);
+    go("add --uri --force --reader r", &mut card).unwrap_err();
+    assert_eq!(card.opened.len(), 0);
+}
+
+#[test]
+fn a_uri_that_cannot_be_taken_whole_sends_nothing() {
+    for query in [
+        "totp/a",
+        "totp/a?",
+        "totp/a?secret=",
+        "totp/a?secret=JBSWY3DPEHPK3PX1",
+        "totp/a?secret=JBSWY3DPEHPK3PXP&secret=JBSWY3DPEHPK3PXP",
+        "totp/a?secret=JBSWY3DPEHPK3PXP&image=x",
+        "totp/a?secret=JBSWY3DPEHPK3PXP&algorithm=MD5",
+        "totp/a?secret=JBSWY3DPEHPK3PXP&digits=9",
+        "totp/a?secret=JBSWY3DPEHPK3PXP&period=0",
+        "totp/a?secret=JBSWY3DPEHPK3PXP&counter=0",
+        "totp/a?secret=JBSWY3DPEHPK3PXP#x",
+        "totp/x:a?secret=JBSWY3DPEHPK3PXP&issuer=y",
+        "totp/x:a:b?secret=JBSWY3DPEHPK3PXP",
+        "totp/:a?secret=JBSWY3DPEHPK3PXP",
+        "totp/?secret=JBSWY3DPEHPK3PXP",
+        "totp/a%2?secret=JBSWY3DPEHPK3PXP",
+        "totp/a%ff?secret=JBSWY3DPEHPK3PXP",
+        "totp/a%09b?secret=JBSWY3DPEHPK3PXP",
+        "motp/a?secret=JBSWY3DPEHPK3PXP",
+        "hotp/a?secret=JBSWY3DPEHPK3PXP",
+        "hotp/a?secret=JBSWY3DPEHPK3PXP&counter=1",
+        "hotp/a?secret=JBSWY3DPEHPK3PXP&counter=0&period=30",
+    ] {
+        let uri = format!("otpauth://{query}");
+        let mut card = fake(&[&uri], &[]);
+        let error = go("add --uri --reader r", &mut card).unwrap_err();
+        assert!(card.opened.is_empty(), "{query}");
+        assert!(!error.contains("JBSWY"), "{query}: {error}");
+    }
+    for line in [
+        "add a --uri --reader r",
+        "add --uri --issuer x --reader r",
+        "add --uri --generate --reader r",
+        "add --uri --digits 6 --reader r",
+        "add --reader r",
+        "delete a --uri --reader r",
+        "add otpauth://totp/a?secret=JBSWY3DPEHPK3PXP --reader r",
+    ] {
+        let mut card = fake(&["otpauth://totp/a?secret=JBSWY3DPEHPK3PXP"], &[]);
+        let error = go(line, &mut card).unwrap_err();
+        assert!(card.opened.is_empty(), "{line}");
+        assert!(!error.contains("secret=JBSWY"), "{line}: {error}");
+    }
+}

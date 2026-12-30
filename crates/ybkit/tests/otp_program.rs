@@ -96,3 +96,38 @@ fn the_challenge_request() {
     assert!(calculate(ConfigSlot::One, &[0; 65]).is_none());
     assert!(calculate(ConfigSlot::One, &[0; 64]).is_some());
 }
+
+#[test]
+fn commands_on_a_slot_that_is_there() {
+    use ybkit::otp::config::{SlotConfig, crc};
+    use ybkit::otp::slot;
+
+    let code = [1, 2, 3, 4, 5, 6];
+    let config = SlotConfig::default();
+    for (slot_, write, update) in [(ConfigSlot::One, 1, 4), (ConfigSlot::Two, 3, 5)] {
+        // Without a code, the write is the one of `config::configure`.
+        assert_eq!(
+            slot::write(slot_, &config, crc, None),
+            ybkit::otp::config::configure(slot_, &config, crc)
+        );
+        for (command, p1) in [
+            (slot::write(slot_, &config, crc, Some(&code)), write),
+            (slot::update(slot_, &config, crc, Some(&code)), update),
+            (slot::delete(slot_, Some(&code)), write),
+        ] {
+            assert_eq!(
+                (command.cla, command.ins, command.p1, command.p2),
+                (0, 1, p1, 0)
+            );
+            assert_eq!(command.data.len(), 58);
+            assert_eq!(command.data[52..], code);
+        }
+        assert_eq!(slot::delete(slot_, None).data, [0; 52]);
+    }
+    let swap = slot::swap();
+    assert_eq!((swap.ins, swap.p1, swap.data.len()), (1, 6, 0));
+    let ndef = slot::ndef(ConfigSlot::Two, "https://a").unwrap();
+    assert_eq!((ndef.p1, ndef.data.len()), (9, 62));
+    assert_eq!(ndef.data[..5], [2, 0x55, 4, b'a', 0]);
+    assert!(slot::ndef(ConfigSlot::One, "a").is_none());
+}

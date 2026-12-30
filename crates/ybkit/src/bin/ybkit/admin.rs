@@ -34,6 +34,8 @@ pub const USAGE: &str = "  ybkit readers
   ybkit openpgp unblock-pin      --reader <name>   (with the admin PIN)
   ybkit openpgp reset            --reader <name>   (erases the OpenPGP application)
   ybkit openpgp change-reset-code       --reader <name>
+  ybkit openpgp set-retries <user tries> <reset code tries> <admin tries>   --reader <name>
+                                           (ALL PINs return to the defaults)
   ybkit openpgp unblock-pin --reset-code --reader <name>
   ybkit openpgp set-signature-policy once|always             --reader <name>
   ybkit openpgp keys set-touch sig|dec|aut|att off|on|fixed|cached|cached-fixed --reader <name>
@@ -78,14 +80,23 @@ pub const USAGE: &str = "  ybkit readers
                                            (never tried on a fingerprint key)
   ybkit config reset --reader <name>       (Bio Multi-protocol only: ERASES FIDO AND PIV)
   ybkit otp chalresp <1|2> --reader <name> [--generate] [--touch] [--full-challenge]
-                                           [--new-access-code]      (overwrites the slot)
-  ybkit otp hotp     <1|2> --reader <name> [--digits <6|8>] [--no-enter] [--new-access-code]
+                                           [<access code options>]  (overwrites the slot)
+  ybkit otp hotp     <1|2> --reader <name> [--digits <6|8>] [--no-enter] [<access code options>]
                                                                     (overwrites the slot)
   ybkit otp yubiotp  <1|2> --reader <name> --public-id <modhex> [--generate-private-id]
-                                           [--generate-key] [--no-enter] [--new-access-code]
+                                           [--generate-key] [--no-enter] [<access code options>]
                                                                     (overwrites the slot)
+  ybkit otp settings <1|2> --reader <name> [--no-enter] [--pacing-10ms] [--pacing-20ms]
+          [--use-numeric-keypad] [--fast-trigger] [--invert-led] [--serial-usb-visible]
+          [--serial-button-visible] [<access code options>]         (replaces the settings)
+  ybkit otp delete   <1|2> --reader <name> [--access-code]          (erases the slot)
+  ybkit otp swap           --reader <name>
+  ybkit otp ndef     <1|2> --reader <name> --prefix <https URI>     (what NFC sends)
+      access code options: --access-code (the slot has one; kept unless also given one of)
+                           --new-access-code | --delete-access-code
   ybkit otp calculate <1|2> --reader <name> --challenge <hex>
   ybkit oath accounts add|delete|rename ... --reader <name>
+  ybkit oath accounts add --uri [--touch] [--force] --reader <name>  (otpauth URI on standard input)
   ybkit config usb|set-lock-code ... --device <HID path or Windows instance id>
 
 A first FIDO PIN asks for a confirmation word too.
@@ -201,6 +212,15 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
                 .ok_or_else(usage)?
                 .run(reader, host)
         }
+        [
+            "openpgp",
+            "set-retries",
+            user,
+            reset,
+            admin,
+            "--reader",
+            reader,
+        ] if !reader.is_empty() => openpgp::retries::run([user, reset, admin], reader, host),
         ["openpgp", action, "--reader", reader] if !reader.is_empty() => {
             let action = openpgp::Action::parse(action).ok_or_else(usage)?;
             openpgp::run(action, reader, host)

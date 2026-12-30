@@ -6,6 +6,7 @@ use crate::codes::codes;
 
 pub mod config;
 pub mod program;
+pub mod slot;
 pub mod status;
 
 /// The checksum inside a Yubico `OTP` passcode: the one's complement of it is what the passcode

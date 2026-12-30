@@ -106,26 +106,40 @@ Building the command needs the PC/SC library: on Debian, `libpcsclite-dev`; Wind
 
 ## OTP slots
 
-    ybkit otp chalresp <1|2> --reader <name> [--generate] [--touch] [--full-challenge] [--new-access-code]
-    ybkit otp hotp <1|2> --reader <name> [--digits <6|8>] [--no-enter] [--new-access-code]
+    ybkit otp chalresp <1|2> --reader <name> [--generate] [--touch] [--full-challenge] [<code options>]
+    ybkit otp hotp <1|2> --reader <name> [--digits <6|8>] [--no-enter] [<code options>]
     ybkit otp yubiotp <1|2> --reader <name> --public-id <modhex> [--generate-private-id] [--generate-key]
-        [--no-enter] [--new-access-code]
+        [--no-enter] [<code options>]
+    ybkit otp settings <1|2> --reader <name> [--no-enter] [--pacing-10ms] [--pacing-20ms]
+        [--use-numeric-keypad] [--fast-trigger] [--invert-led] [--serial-usb-visible]
+        [--serial-button-visible] [<code options>]
+    ybkit otp delete <1|2> --reader <name> [--access-code]
+    ybkit otp swap --reader <name>
+    ybkit otp ndef <1|2> --reader <name> --prefix <https URI>
     ybkit otp calculate <1|2> --reader <name> --challenge <hex>
 
 `chalresp`, `hotp` and `yubiotp` **overwrite the slot**, and what it held cannot be read back. Each asks for
-`OVERWRITE-SLOT-1` (or `-2`) first; `--new-access-code` also asks for `LOCK-SLOT-1`, because `ybkit` cannot give an
-access code afterwards. Secrets and access codes are typed as hexadecimal on standard input, **visible as you type**. A
-generated secret is printed once, after the write.
+`OVERWRITE-SLOT-1` (or `-2`) first. Secrets and access codes are typed as hexadecimal on standard input, **visible as you
+type**. A generated secret is printed once, after the write.
+
+The code options are `--access-code` (the slot has a code), with `--new-access-code` or `--delete-access-code`.
+`--access-code` alone keeps the code, typed twice, since a slot that had none takes it as its code. A write that leaves
+a code asks for `LOCK-SLOT-1`; **a lost code cannot be recovered**.
+
+`delete` erases a slot (`DELETE-SLOT-1`), `swap` exchanges them (`SWAP-SLOTS`), `ndef` sets what an NFC tap sends
+(`SET-NDEF`). `settings` (`UPDATE-SLOT-1`) keeps the secret, **turns off every setting not named**, and works only on a
+slot that allows updates, which one written by `ybkit` does not. **Do not run it on a challenge-response slot** without
+reading what it says: its pacing options are the bits that mean touch and short challenges there.
 
 They go over PC/SC only, and Yubico's page says writing a slot over USB CCID is disabled after firmware 5, so a current
 key on USB may refuse. Tested against fake devices only, never against a key. Where `chalresp` keeps its secret and the
-bytes `calculate` sends are inferred (`docs/sources.md`, "OTP slot writes"): check a slot before relying on it. Not
-built: `static`, `delete`, `swap`, `settings`, an existing access code.
+bytes of `delete` are inferred (`docs/sources.md`): check a slot before relying on it. Not built: `static`.
 
 ## OpenPGP keys and certificates
 
     ybkit openpgp change-reset-code --reader <name>
     ybkit openpgp unblock-pin --reset-code --reader <name>
+    ybkit openpgp set-retries <user> <reset-code> <admin> --reader <name>
     ybkit openpgp set-signature-policy once|always --reader <name>
     ybkit openpgp keys info att --reader <name>
     ybkit openpgp keys set-touch sig|dec|aut|att off|on|fixed|cached|cached-fixed --reader <name>
@@ -140,6 +154,9 @@ the attestation certificate loses the factory one for good. `attest` writes over
 names no PIN for it: if the key answers 6982, choose one with `--verify`.
 On a card set to derived (KDF) PINs, the reset code is derived too, with the salt the card keeps for it.
 
+`set-retries` (1 to 99 each) **puts all PINs back to the defaults** (123456 and 12345678), after `SET-OPENPGP-RETRIES`.
+Yubico documents it for the NEO's applet; on later keys it is inferred. A card with derived (KDF) PINs is refused.
+
 `certificates export` prints PEM. In Windows PowerShell 5.1, `>` writes UTF-16, which `certificates import` refuses;
 use `| Set-Content -Encoding ascii <file>`. These have been tested against fake devices only.
 
@@ -148,6 +165,7 @@ use `| Set-Content -Encoding ascii <file>`. These have been tested against fake 
     ybkit config usb --device <path or instance id> [--enable <app>] [--disable <app>] [--lock-code] ...
     ybkit config set-lock-code --device <path or instance id> [--lock-code] [--clear]
     ybkit oath accounts add <account> --reader <name> [--issuer <issuer>] ...
+    ybkit oath accounts add --uri [--touch] [--force] --reader <name>
     ybkit oath accounts delete <name> --reader <name>
     ybkit oath accounts rename <name> <new name> --reader <name>
 
@@ -156,7 +174,8 @@ are read from standard input; a change from one lock code to another asks for th
 error, since nothing can show that it took. Account names are listed as `delete` and `rename` take them; one with
 unprintable characters is listed as `(escaped) ...` and no command acts on it. `oath accounts add --generate` makes a secret instead and prints it once. `config usb` will not leave both FIDO applications disabled, since `ybkit` writes
 configuration only through them. When the OATH application has
-a password, the account commands ask for it. `config nfc` and `otpauth://` input are not supported. Tested
+a password, the account commands ask for it. `oath accounts add --uri` reads a whole `otpauth://` URI from standard
+input. `config nfc`, `config mode` and the U2F PIN are not supported. Tested
 against fake devices only.
 
 ## PIV keys and certificates

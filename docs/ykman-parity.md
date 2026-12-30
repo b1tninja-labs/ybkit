@@ -46,7 +46,7 @@ A row that names two needs has both.
 | `config usb --enable`, `--disable`, `--enable-all`, timeouts, touch eject | `config usb --device` | done | firmware 5, over `FIDO` `HID` only; refuses to leave neither `u2f` nor `fido2` on `USB`; no reboot, so unplug the key afterwards; also `--remote-wakeup` |
 | `config usb --lock-code`, `config set-lock-code` (`--clear`) | `config usb --lock-code`, `config set-lock-code` | done | codes from standard input; `--generate` is not built |
 | `config nfc --enable`, `--disable`, `--restrict` | | needs a specification | the pages disagree on the NFC write tag (`docs/sources.md`) |
-| `config mode` | | needs a specification | keys before the 5 series |
+| `config mode` | | needs a specification | keys before the 5 series; no page gives a whole `APDU` (`docs/sources.md`) |
 | `config reset` | `config reset --reader` | done | Bio Multi-protocol only, over `CCID`; erases `FIDO` and `PIV`; asks `ERASE-YUBIKEY`; reads the device information first and refuses any key not identified as that edition |
 
 ## FIDO
@@ -56,7 +56,7 @@ A row that names two needs has both.
 | `fido info` | `fido info --device` | done | `authenticatorGetInfo` as sent, and the PIN tries left when a PIN is set |
 | `fido reset` | `fido reset --device` | done | |
 | `fido access change-pin` | `fido access change-pin --device` | done | sets a PIN when none is set, after `SET-FIDO-PIN`; printable `ASCII` only |
-| `fido access change-pin --u2f` | | needs a specification | the `U2F` PIN of FIPS keys |
+| `fido access change-pin --u2f` | | needs a specification | the `U2F` PIN of FIPS 4 keys; the pages disagree on the wrapper (`docs/sources.md`) |
 | `fido access verify-pin` | `fido access verify-pin --device` | done | `getPinToken`; one try if wrong |
 | `fido access force-change` | `fido access force-change --device` | done | needs a `PIN`; asks `FORCE-PIN-CHANGE` |
 | `fido access set-min-length` (`--rp-id`) | `fido access set-min-length <length> [--rp-id]... --device` | done | needs a `PIN`; 63 at most; it only goes up |
@@ -82,7 +82,7 @@ A password-protected application is unlocked with its password, asked for on sta
 | `oath accounts code QUERY`, `--single` | the same words | done | a whole name takes that account alone; otherwise a part of the name, in either case |
 | `oath accounts code` of an HOTP or touch account | `oath accounts code <whole name>` | done | only when named in full; a `HOTP` code moves the counter; the empty `HOTP` challenge is inferred |
 | `oath accounts add` | `oath accounts add --reader` | done | Base32 secret from standard input, or `--generate` (printed once, after the write); issuer, type, hash, digits, period, touch and `--force`; no initial counter or PSKC output |
-| `oath accounts uri` | | needs a specification | `IANA` registers `otpauth` as provisional; no served document gives its fields |
+| `oath accounts uri` | `oath accounts add --uri --reader` | done | the URI from standard input; `--touch`, `--force`; a `HOTP` counter other than 0 and unknown parameters are refused |
 | `oath accounts delete` | `oath accounts delete --reader` | done | the whole name as listed, not a search |
 | `oath accounts rename` | `oath accounts rename --reader` | done | firmware 5.3; whole names; a period cannot change |
 | `oath accounts import` (PSKC) | | not built | encrypted files need cryptography |
@@ -97,7 +97,7 @@ A password-protected application is unlocked with its password, asked for on sta
 | `openpgp access unblock-pin` with the admin PIN | `openpgp unblock-pin` | done | |
 | `openpgp access unblock-pin --reset-code` | `openpgp unblock-pin --reset-code` | done | derived (KDF) codes are computed; no PIN block format |
 | `openpgp access change-reset-code` | `openpgp change-reset-code` | done | asks for `SET-RESET-CODE`; derived (KDF) codes are computed; clearing the code is not built |
-| `openpgp access set-retries` | | needs a specification | no served page gives the OpenPGP command |
+| `openpgp access set-retries` | `openpgp set-retries` | done | 1 to 99; all PINs return to defaults; documented for the NEO applet, inferred for later keys; refused on `KDF` cards |
 | `openpgp access set-signature-policy` | `openpgp set-signature-policy once\|always` | done | refused if the card does not say `C4` can be written |
 | `openpgp keys info` | `openpgp info`, `openpgp keys info att` | done | the attestation key's `DA` to `DD` as bytes, and `D9` |
 | `openpgp keys set-touch` | `openpgp keys set-touch` | done | `sig`, `dec`, `aut`, `att`; a fixed policy asks for `PERMANENT-TOUCH` |
@@ -120,9 +120,11 @@ Over `CCID` only: no served page gives the `HID` report framing. `yubico:otp-con
 | `otp chalresp` | `otp chalresp <slot> --reader` | done | hexadecimal secret or `--generate`, `--touch`; where the secret goes is inferred; no `--totp` input |
 | `otp hotp` | `otp hotp <slot> --reader` | done | hexadecimal secret (no Base32), 20 bytes at most, `--digits`, `--no-enter`; counter starts at zero (inferred), no `--counter`, token identifier or `--identifier` |
 | `otp calculate` | `otp calculate <slot> --reader` | done | a hexadecimal challenge, sent unpadded; the `APDU` is inferred; no `--totp`, `--digits` |
-| `otp delete`, `swap`, `settings`, `ndef` | | needs a specification | the slot bytes are in `ykdef`, the data of these commands is not served |
-| `otp ... --new-access-code` | `--new-access-code` on the three writes | done | `ybkit` cannot present the code afterwards |
-| `otp --access-code`, `--delete-access-code` | | needs a specification | presenting an existing access code |
+| `otp delete` | `otp delete <slot> --reader` | done | asks `DELETE-SLOT-n`; the bytes are inferred |
+| `otp swap` | `otp swap --reader` | done | firmware 2.3.2 |
+| `otp settings` | `otp settings <slot> --reader` | done | firmware 2.3; only slots that allow updates; settings not named go off |
+| `otp ndef` | `otp ndef <slot> --prefix <URI> --reader` | done | `https://` URIs only; no text records, no access code; reading the tag back is not built |
+| `otp ... --access-code`, `--new-access-code`, `--delete-access-code` | the same words on the three writes and `settings`; `--access-code` on `delete` | done | `--access-code` takes no value: codes come from standard input; given alone, the code is kept |
 
 ## PIV
 

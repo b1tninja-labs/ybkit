@@ -24,17 +24,22 @@ const LONGEST_KEY: usize = 125;
 /// The period a name without a prefix has (`RFC 6238` §5.2).
 const DEFAULT_PERIOD: u32 = 30;
 
+mod uri;
+
 const USAGE: &str = "usage:
   ybkit oath accounts add <account> --reader <name> [--issuer <issuer>] [--oath-type totp|hotp]
                           [--algorithm sha1|sha256|sha512] [--digits 6|7|8] [--period <seconds>]
                           [--touch] [--force] [--generate]
+  ybkit oath accounts add --uri [--touch] [--force] --reader <name>
   ybkit oath accounts delete <name as listed> --reader <name>
   ybkit oath accounts rename <name as listed> <new name> --reader <name>
 The Base32 secret is read from standard input, never from the command line. --generate makes one
-instead and prints it once.";
+instead and prints it once. --uri reads a whole otpauth:// URI from standard input instead of an
+account and its options.";
 
 /// The words of a command line that are not options, and the options.
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // one for each switch
 struct Line<'a> {
     words: Vec<&'a str>,
     reader: Option<&'a str>,
@@ -46,6 +51,7 @@ struct Line<'a> {
     touch: bool,
     force: bool,
     generate: bool,
+    uri: bool,
 }
 
 fn parse<'a>(args: &[&'a str]) -> Result<Line<'a>, String> {
@@ -66,6 +72,10 @@ fn parse<'a>(args: &[&'a str]) -> Result<Line<'a>, String> {
             }
             "--generate" => {
                 line.generate = true;
+                continue;
+            }
+            "--uri" => {
+                line.uri = true;
                 continue;
             }
             "--force" => {
@@ -99,6 +109,7 @@ fn add_only(line: &Line<'_>) -> bool {
         || line.touch
         || line.force
         || line.generate
+        || line.uri
 }
 
 /// Carry out `oath accounts ...`; `args` is what follows those words.
@@ -108,7 +119,8 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
     let line = parse(rest)?;
     let reader = line.reader.ok_or_else(usage)?;
     match (action, line.words.as_slice()) {
-        ("add", &[account]) => add(&line, account, reader, host),
+        ("add", &[account]) if !line.uri => add(&line, account, reader, host),
+        ("add", &[]) if line.uri => add_uri(&line, reader, host),
         ("delete", &[name]) if !add_only(&line) => delete(name, reader, host),
         ("rename", &[name, new]) if !add_only(&line) => rename(name, new, reader, host),
         _ => Err(usage()),
@@ -265,6 +277,12 @@ fn add(
     host: &mut impl Host,
 ) -> Result<String, String> {
     let usage = || USAGE.to_owned();
+    if account.starts_with("otpauth:") {
+        return Err(
+            "a URI holds the secret: leave it off the command line and give --uri; nothing was sent"
+                .to_owned(),
+        );
+    }
     let totp = match line.kind {
         None | Some("totp") => true,
         Some("hotp") => false,
@@ -295,17 +313,8 @@ fn add(
     line.issuer.map_or(Ok(()), names::typed)?;
     let name = full_name(line.issuer, account, totp.then_some(period))?;
     names::typed(&name)?;
-    if line.force {
-        confirm(
-            host,
-            "OVERWRITE-OATH",
-            &format!(
-                "An account named {} on {reader} is overwritten: its secret is lost.",
-                shown(name.as_bytes())
-            ),
-        )?;
-    }
-    let mut key = if line.generate {
+    overwrite(line, &name, reader, host)?;
+    let key = if line.generate {
         generate(algorithm, host)?
     } else {
         base32(&ask(host, "Secret (Base32)")?)
@@ -313,6 +322,88 @@ fn add(
             .ok_or("that is not a Base32 secret; nothing was sent")?
     };
     let generated = line.generate.then(|| to_base32(&key));
+    let account = New {
+        name,
+        totp,
+        algorithm,
+        digits,
+        key,
+        generated,
+    };
+    put(line, account, reader, host)
+}
+
+/// The account is in the URI, so the URI is read before anything can be said about it.
+fn add_uri(line: &Line<'_>, reader: &str, host: &mut impl Host) -> Result<String, String> {
+    if line.issuer.is_some()
+        || line.kind.is_some()
+        || line.algorithm.is_some()
+        || line.digits.is_some()
+        || line.period.is_some()
+        || line.generate
+    {
+        return Err(USAGE.to_owned());
+    }
+    let account = uri::parse(&ask(host, "otpauth URI")?)?;
+    let period = account.totp.then_some(account.period);
+    let name = full_name(account.issuer.as_deref(), &account.name, period)?;
+    names::typed(&name)?;
+    overwrite(line, &name, reader, host)?;
+    let account = New {
+        name,
+        totp: account.totp,
+        algorithm: account.algorithm,
+        digits: account.digits,
+        key: account.key,
+        generated: None,
+    };
+    put(line, account, reader, host)
+}
+
+/// With `--force`, ask before an account can be lost.
+fn overwrite(
+    line: &Line<'_>,
+    name: &str,
+    reader: &str,
+    host: &mut impl Host,
+) -> Result<(), String> {
+    if !line.force {
+        return Ok(());
+    }
+    confirm(
+        host,
+        "OVERWRITE-OATH",
+        &format!(
+            "An account named {} on {reader} is overwritten: its secret is lost.",
+            shown(name.as_bytes())
+        ),
+    )
+}
+
+/// An account ready to be written.
+struct New {
+    name: String,
+    totp: bool,
+    algorithm: Algorithm,
+    digits: u8,
+    key: Zeroizing<Vec<u8>>,
+    generated: Option<Zeroizing<String>>,
+}
+
+fn put(
+    line: &Line<'_>,
+    account: New,
+    reader: &str,
+    host: &mut impl Host,
+) -> Result<String, String> {
+    let New {
+        name,
+        totp,
+        algorithm,
+        digits,
+        mut key,
+        generated,
+    } = account;
     if key.len() > LONGEST_KEY {
         return Err("the secret is longer than a command can carry; nothing was sent".to_owned());
     }
