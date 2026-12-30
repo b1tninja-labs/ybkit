@@ -1,6 +1,8 @@
 //! The `openpgp::manage` command lines over the fakes: the exact bytes, and that a refusal sends
 //! nothing it should not. Every `PIN`, code and certificate is invented.
 
+use crate::openpgp::manage::pem;
+
 use super::{Fake, NO_KDF, OK, PGP_KDF, PGP_SELECT, PGP_STATUS, go, status, with_data};
 
 const ADMIN: &str = "11112222";
@@ -9,8 +11,7 @@ const SELECT_SIG: &[u8] = &[0, 0xa5, 2, 4, 6, 0x60, 4, 0x5c, 2, 0x7f, 0x21, 0];
 const SELECT_DEC: &[u8] = &[0, 0xa5, 1, 4, 6, 0x60, 4, 0x5c, 2, 0x7f, 0x21, 0];
 const SELECT_AUT: &[u8] = &[0, 0xa5, 0, 4, 6, 0x60, 4, 0x5c, 2, 0x7f, 0x21, 0];
 const GET_CERTIFICATE: &[u8] = &[0, 0xca, 0x7f, 0x21, 0];
-/// A small `DER` `SEQUENCE`, standing in for a certificate.
-const DER: &[u8] = &[0x30, 3, 2, 1, 5];
+/// What a card holding a small `DER` `SEQUENCE` is exported as.
 const DER_PEM: &str = "-----BEGIN CERTIFICATE-----\nMAMCAQU=\n-----END CERTIFICATE-----";
 /// A `KDF` object of an algorithm that is not the card specification's.
 const BAD_KDF: &[u8] = &[0x81, 1, 2, 0x90, 0x00];
@@ -424,12 +425,13 @@ fn export_selects_the_slot_and_sends_no_pin() {
     assert_eq!(fake.sent(), [PGP_SELECT, SELECT_SIG]);
 }
 
-/// A `DER` `SEQUENCE` of `length` content bytes, above 255.
+/// A certificate as long as a `DER` `SEQUENCE` of `length` content bytes, above 255.
 fn long(length: u16) -> Vec<u8> {
-    let mut der = vec![0x30, 0x82];
-    der.extend(length.to_be_bytes());
-    der.extend((0..length).map(|at| at.to_le_bytes()[0]));
-    der
+    let total = usize::from(length) + 4;
+    (0..total)
+        .map(pem::sample)
+        .find(|der| der.len() == total)
+        .expect("a certificate of that length")
 }
 
 fn import(slot: &str, word: &str, card: &Card, file: Vec<u8>, extra: usize) -> (Fake, bool) {
@@ -469,12 +471,13 @@ fn before_the_write() -> Vec<Vec<u8>> {
 
 #[test]
 fn import_selects_the_slot_and_writes_the_der_of_the_file() {
-    for file in [DER.to_vec(), DER_PEM.as_bytes().to_vec()] {
+    let der = pem::sample(0);
+    for file in [der.clone(), pem::encode(&der).into_bytes()] {
         let (fake, done) = import("dec", "OVERWRITE-CERTIFICATE", &CARD, file, 2);
         assert!(done);
         let mut expected = before_the_write();
         expected.push(SELECT_DEC.to_vec());
-        expected.push(with_data(&[0, 0xda, 0x7f, 0x21], &[DER]));
+        expected.push(with_data(&[0, 0xda, 0x7f, 0x21], &[&der]));
         assert_eq!(fake.sent(), expected);
     }
 }
@@ -516,12 +519,26 @@ fn a_long_certificate_goes_extended_or_chained_as_the_card_announces() {
 }
 
 #[test]
+fn a_key_a_request_or_a_pfx_is_not_stored_as_a_certificate() {
+    for file in pem::not_certificates() {
+        for (slot, word) in [
+            ("sig", "OVERWRITE-CERTIFICATE"),
+            ("att", "REPLACE-ATTESTATION-CERTIFICATE"),
+        ] {
+            let (fake, done) = import(slot, word, &CARD, file.clone(), 2);
+            assert!(!done);
+            assert!(!fake.opened());
+        }
+    }
+}
+
+#[test]
 fn a_certificate_the_card_will_not_take_sends_no_pin() {
     let small = Card {
         max_certificate: 4,
         ..CARD
     };
-    for (card, file) in [(&small, DER.to_vec()), (&CARD, long(300))] {
+    for (card, file) in [(&small, pem::sample(0)), (&CARD, long(300))] {
         let (fake, done) = import("sig", "OVERWRITE-CERTIFICATE", card, file, 2);
         assert!(!done);
         assert_eq!(fake.sent(), [PGP_SELECT, APPLICATION]);
@@ -533,7 +550,7 @@ fn a_certificate_the_card_will_not_take_sends_no_pin() {
         assert!(!fake.opened());
     }
     // The word for a key's certificate does not replace the factory attestation certificate.
-    let (fake, done) = import("att", "OVERWRITE-CERTIFICATE", &CARD, DER.to_vec(), 2);
+    let (fake, done) = import("att", "OVERWRITE-CERTIFICATE", &CARD, pem::sample(0), 2);
     assert!(!done);
     assert!(!fake.opened());
 }
@@ -661,7 +678,7 @@ fn a_kdf_card_is_sent_derived_values_by_the_other_commands() {
         answers.extend([OK.to_vec(), OK.to_vec(), OK.to_vec()]);
         let answers: Vec<&[u8]> = answers.iter().map(Vec::as_slice).collect();
         let mut fake = Fake::new(&[word, "12345678"], &answers);
-        fake.file = DER.to_vec();
+        fake.file = pem::sample(0);
         go(&format!("openpgp {command} --reader R"), &mut fake).unwrap();
         assert!(fake.sent().contains(&check(0x83, ADMIN_256)), "{command}");
     }

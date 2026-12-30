@@ -12,7 +12,7 @@ mod import;
 mod keys;
 mod mgmt;
 mod objects;
-mod x509;
+pub mod x509;
 
 use ybkit::piv::auth::ManagementKeyAlgorithm;
 use ybkit::piv::{KeyAlgorithm, PinPolicy, SLOT_ATTESTATION, TouchPolicy};

@@ -1,7 +1,10 @@
 //! One certificate as a file: `DER`, or the textual encoding of `RFC 7468` (`§2`, `§5`) over
-//! base64 (`RFC 4648` `§4`). Only the outer `DER` `SEQUENCE` and its length are looked at.
+//! base64 (`RFC 4648` `§4`). A file to be stored must have the shape of a certificate
+//! ([`is_certificate`]); no name, date or signature in it is checked.
 
 use std::fmt::Write as _;
+
+use crate::piv_manage::x509::{self, BIT_STRING, INTEGER, OID, SEQUENCE};
 
 /// The longest file taken. The longest certificate any command line allows is far shorter.
 pub const FILE_LIMIT: usize = 64 * 1024;
@@ -15,8 +18,13 @@ pub fn certificate(file: &[u8]) -> Result<Vec<u8>, String> {
     if file.len() > FILE_LIMIT {
         return Err(format!("the file is longer than {FILE_LIMIT} bytes"));
     }
+    let other = "it is not an X.509 certificate (a key, a request or a PKCS #12 file is not one)";
     if is_sequence(file) {
-        return Ok(file.to_vec());
+        return if is_certificate(file) {
+            Ok(file.to_vec())
+        } else {
+            Err(format!("the file is DER, but {other}"))
+        };
     }
     let text = std::str::from_utf8(file)
         .map_err(|_| "the file is neither a DER certificate nor PEM text (UTF-8)")?;
@@ -37,11 +45,66 @@ pub fn certificate(file: &[u8]) -> Result<Vec<u8>, String> {
         return Err("the file holds more than one PEM block; give one certificate".to_owned());
     }
     let der = decode(body.as_bytes()).ok_or("the text between the PEM lines is not base64")?;
-    if is_sequence(&der) {
+    if is_certificate(&der) {
         Ok(der)
     } else {
-        Err("the PEM block does not hold one DER certificate".to_owned())
+        Err(format!(
+            "the PEM block does not hold one DER certificate: {other}"
+        ))
     }
+}
+
+/// Whether `bytes` have the shape of a `Certificate` (`RFC 5280` §4.1): `tbsCertificate` with its
+/// required fields, `signatureAlgorithm` and a `BIT STRING` signature, and nothing else. What is
+/// stored as a certificate can be read without a `PIN`, so a key must not pass for one.
+pub fn is_certificate(bytes: &[u8]) -> bool {
+    is_sequence(bytes) && shape(bytes).is_some()
+}
+
+/// `AlgorithmIdentifier`, by what it starts with.
+fn algorithm(data: &mut &[u8]) -> Option<()> {
+    let mut content = x509::take(data, SEQUENCE)?;
+    x509::take(&mut content, OID).map(drop)
+}
+
+/// `UTCTime` or `GeneralizedTime`.
+fn time(data: &mut &[u8]) -> Option<()> {
+    matches!(x509::next(data)?.0, 0x17 | 0x18).then_some(())
+}
+
+fn shape(der: &[u8]) -> Option<()> {
+    let mut certificate = x509::only(der, SEQUENCE)?;
+    let mut body = x509::take(&mut certificate, SEQUENCE)?;
+    algorithm(&mut certificate)?;
+    x509::only(certificate, BIT_STRING)?;
+
+    let (mut tag, mut value) = x509::next(&mut body)?;
+    // `[0]` `version`, left out for version 1.
+    if tag == 0xa0 {
+        x509::only(value, INTEGER)?;
+        (tag, value) = x509::next(&mut body)?;
+    }
+    // `serialNumber`, `signature`, `issuer`, `validity`, `subject`, `subjectPublicKeyInfo`.
+    if tag != u32::from(INTEGER) || value.is_empty() {
+        return None;
+    }
+    algorithm(&mut body)?;
+    x509::take(&mut body, SEQUENCE)?;
+    let mut validity = x509::take(&mut body, SEQUENCE)?;
+    time(&mut validity)?;
+    time(&mut validity)?;
+    x509::take(&mut body, SEQUENCE)?;
+    let mut key = x509::take(&mut body, SEQUENCE)?;
+    algorithm(&mut key)?;
+    x509::only(key, BIT_STRING)?;
+    // `issuerUniqueID`, `subjectUniqueID` and `extensions`, each at most once, in this order.
+    for optional in [0x81, 0x82, 0xa3] {
+        let mut rest = body;
+        if x509::next(&mut rest).is_some_and(|(tag, _)| tag == optional) {
+            body = rest;
+        }
+    }
+    (validity.is_empty() && body.is_empty()).then_some(())
 }
 
 /// Whether `bytes` are one `DER` `SEQUENCE` and nothing after it, its length in the fewest
@@ -110,9 +173,58 @@ pub fn encode_as(label: &str, der: &[u8]) -> String {
     text
 }
 
+/// The smallest thing shaped like a certificate, with a signature of `extra` bytes more. Invented.
+#[cfg(test)]
+pub fn sample(extra: usize) -> Vec<u8> {
+    use crate::piv_manage::x509::tlv;
+    let algorithm = tlv(0x30, &[&tlv(0x06, &[&[0x2a, 3]])]);
+    let name = tlv(0x30, &[]);
+    let time = tlv(0x17, &[b"010101000000Z"]);
+    let validity = tlv(0x30, &[&time, &time]);
+    let key = tlv(0x30, &[&algorithm, &tlv(0x03, &[&[0, 1]])]);
+    let body = tlv(
+        0x30,
+        &[
+            &tlv(0x02, &[&[1]]),
+            &algorithm,
+            &name,
+            &validity,
+            &name,
+            &key,
+        ],
+    );
+    let signature = tlv(0x03, &[&vec![0; 1 + extra]]);
+    tlv(0x30, &[&body, &algorithm, &signature])
+}
+
+/// What is a `DER` `SEQUENCE` and no certificate: a `PKCS #8` key, a certification request and the
+/// outside of a `PKCS #12` file.
+#[cfg(test)]
+pub fn not_certificates() -> [Vec<u8>; 3] {
+    use crate::piv_manage::x509::{self, tlv};
+    let algorithm = tlv(0x30, &[&tlv(0x06, &[x509::EC_PUBLIC_KEY])]);
+    let zero = tlv(0x02, &[&[0]]);
+    let key = tlv(0x30, &[&zero, &algorithm, &tlv(0x04, &[&[0x11; 32]])]);
+    let subject = x509::Subject {
+        algorithm: ybkit::piv::KeyAlgorithm::EccP256,
+        info: tlv(0x30, &[&algorithm, &tlv(0x03, &[&[0, 4]])]),
+        modulus_length: 0,
+    };
+    let request = x509::signed(
+        &x509::request_body(&x509::name("CN=A").unwrap(), &subject),
+        subject.algorithm,
+        &[1],
+    );
+    let pfx = tlv(
+        0x30,
+        &[&tlv(0x02, &[&[3]]), &tlv(0x30, &[&key]), &tlv(0x30, &[])],
+    );
+    [key, request, pfx]
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{certificate, decode, encode, is_sequence};
+    use super::{certificate, decode, encode, is_sequence, not_certificates, sample};
 
     #[test]
     fn base64_gives_and_takes_the_vectors_of_rfc_4648() {
@@ -135,11 +247,19 @@ mod tests {
         }
     }
 
-    /// A `SEQUENCE` of 200 bytes.
+    /// A certificate of some 200 bytes.
     fn der() -> Vec<u8> {
-        let mut der = vec![0x30, 0x81, 200];
-        der.extend(0..200);
-        der
+        sample(100)
+    }
+
+    #[test]
+    fn a_key_a_request_or_a_pfx_is_not_taken_for_a_certificate() {
+        for der in not_certificates() {
+            assert!(is_sequence(&der), "{der:02x?}");
+            for file in [der.clone(), encode(&der).into_bytes()] {
+                assert!(certificate(&file).is_err(), "{der:02x?}");
+            }
+        }
     }
 
     #[test]

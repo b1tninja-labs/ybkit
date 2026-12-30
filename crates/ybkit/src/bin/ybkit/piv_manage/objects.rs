@@ -8,6 +8,7 @@ use super::card::{
 use super::certs::{ATTESTATION_OBJECT, get_data, put_data};
 use super::x509;
 use crate::admin::{Host, confirm};
+use crate::openpgp::manage::pem;
 use crate::report::hex;
 
 /// The longest content taken, so that every length stays within two bytes.
@@ -67,11 +68,43 @@ impl Object {
         matches!(self.0, 0x7e | 0x7f61)
     }
 
+    /// The objects read as certificates, without a `PIN`: those of the key slots, of the
+    /// attestation and of the secure messaging signer (`nist:sp800-73pt1-5`).
+    const fn holds_certificate(self) -> bool {
+        matches!(
+            self.0,
+            0x005f_c105 | 0x005f_c10a | 0x005f_c10b | 0x005f_c101 | 0x005f_c10d
+                ..=0x005f_c120 | 0x005f_c122 | ATTESTATION_OBJECT
+        )
+    }
+
     /// "The `YubiKey` will not allow putting data" for these; the printed object is one `Yubico`
     /// uses itself.
     const fn writable(self) -> bool {
         !self.bare() && self.0 != 0x005f_c109
     }
+}
+
+/// Whether `content` is that of a certificate object: the certificate (`70`), then at most
+/// "not compressed" (`71 00`), the empty check (`FE`) and, for the secure messaging signer, its
+/// intermediate certificate (`7F21`).
+fn certificate_object(object: Object, content: &[u8]) -> bool {
+    let mut rest = content;
+    if !x509::take(&mut rest, 0x70).is_some_and(pem::is_certificate) {
+        return false;
+    }
+    while !rest.is_empty() {
+        let fine = match x509::next(&mut rest) {
+            Some((0x71, value)) => value == [0],
+            Some((0xfe, value)) => value.is_empty(),
+            Some((0x7f21, _)) => object.0 == 0x005f_c122,
+            _ => false,
+        };
+        if !fine {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn export(
@@ -138,6 +171,14 @@ pub fn import(
         return Err(format!(
             "the file must hold 1 to {LONGEST} bytes; nothing was sent"
         ));
+    }
+    if object.holds_certificate() && !certificate_object(object, &content) {
+        return Err(
+            "that object is read as a certificate, without a PIN, and the file is not the content \
+             of a certificate object (70 with an X.509 certificate, then 71 00 and FE 00); \
+             `piv certificates import` takes a certificate. Nothing was sent"
+                .to_owned(),
+        );
     }
     let (word, loss) = if object.0 == ATTESTATION_OBJECT {
         (

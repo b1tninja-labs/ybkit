@@ -650,8 +650,10 @@ fn export_reads_the_object_of_each_slot_and_takes_the_certificate_out() {
 
 #[test]
 fn a_long_certificate_is_stored_in_chained_parts_and_a_refused_part_ends_it() {
-    let mut der = h("30 82 02 54");
-    der.extend([0x5a; 596]);
+    let der = (400..600)
+        .map(pem::sample)
+        .find(|der| der.len() == 600)
+        .expect("a certificate of 600 bytes");
     let data = cat(&[
         &h("5c 03 5fc105 53 82 02 61 70 82 02 58"),
         &der,
@@ -682,11 +684,11 @@ fn delete_puts_an_empty_object_and_the_attestation_object_holds_the_certificate_
         &mut Fake::default(),
     )
     .unwrap();
-    let der = h("30 03 02 01 05");
-    let script = Script::unlocked().step(
-        cat(&[&h("00 db 3f ff 0e 5c 03 5fff01 53 07 70 05"), &der]),
-        OK.to_vec(),
-    );
+    let der = pem::sample(0);
+    let content = x509::tlv(0x70, &[&der]);
+    let data = cat(&[&h("5c 03 5fff01"), &x509::tlv(0x53, &[&content])]);
+    let header = [0, 0xdb, 0x3f, 0xff, u8::try_from(data.len()).unwrap()];
+    let script = Script::unlocked().step(cat(&[&header, &data]), OK.to_vec());
     exact(
         "piv certificates import f9 c.der",
         &["REPLACE-ATTESTATION-CERTIFICATE", TDES_KEY],
@@ -883,12 +885,46 @@ fn objects_are_read_and_written_by_name_or_tag() {
     }
     // The factory attestation certificate asks for its own word.
     for name in ["attestation", "5fff01"] {
-        let mut fake = with_file(h("aa"));
+        let mut fake = with_file(x509::tlv(0x70, &[&pem::sample(0)]));
         let line = format!("piv objects import {name} f");
         let error = go(&line, &typed, &Script::default(), &mut fake).unwrap_err();
         assert!(error.contains("not confirmed"), "{error}");
         assert_eq!(fake.opened, 0, "{name}");
     }
+}
+
+#[test]
+fn only_a_certificate_is_stored_where_certificates_are_read_without_a_pin() {
+    let wrapped = |der: &[u8]| x509::tlv(0x70, &[der]);
+    let mut files = Vec::new();
+    for der in pem::not_certificates() {
+        files.push(("piv certificates import 9a f", der.clone()));
+        files.push(("piv certificates import f9 f", der.clone()));
+        files.push(("piv objects import authentication f", wrapped(&der)));
+        files.push(("piv objects import 5fc10d f", wrapped(&der)));
+        files.push(("piv objects import attestation f", der));
+    }
+    let good = wrapped(&pem::sample(0));
+    let [key, ..] = pem::not_certificates();
+    for after in [
+        wrapped(&pem::sample(0)),
+        x509::tlv(0x71, &[&[1]]),
+        x509::tlv(0xfe, &[&key]),
+        x509::tlv(0x72, &[&key]),
+    ] {
+        files.push(("piv objects import signature f", cat(&[&good, &after])));
+    }
+    for (line, file) in files {
+        let mut fake = with_file(file);
+        let error = go(line, &[], &Script::default(), &mut fake).unwrap_err();
+        assert!(error.contains("certificate"), "{line}: {error}");
+        assert_eq!((fake.opened, fake.said.len()), (0, 0), "{line}: {error}");
+    }
+    let whole = cat(&[&good, &h("71 01 00 fe 00")]);
+    let mut fake = with_file(whole);
+    let line = "piv objects import signature f";
+    let error = go(line, &["yes"], &Script::default(), &mut fake).unwrap_err();
+    assert!(error.contains("not confirmed"), "{error}");
 }
 
 // --- refusals ---
@@ -915,7 +951,12 @@ fn without_the_confirmation_word_nothing_is_opened() {
         let file = if line.contains("keys import") {
             ec_key()
         } else {
-            h("30 03 02 01 05")
+            pem::sample(0)
+        };
+        let file = if line.contains("objects import") {
+            x509::tlv(0x70, &[&pem::sample(0)])
+        } else {
+            file
         };
         let mut fake = with_file(file);
         let typed = ["yes", TDES_KEY, PIN];
