@@ -19,6 +19,7 @@ mod openpgp;
 mod otp_write;
 mod pcsc;
 mod piv;
+mod piv_manage;
 mod report;
 
 use std::io::{IsTerminal, Read, Write};

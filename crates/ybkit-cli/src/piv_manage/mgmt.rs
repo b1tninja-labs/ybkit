@@ -1,0 +1,161 @@
+//! The management key (`yubico:piv-set-mgmt-key`, `piv-commands`) and the retry counts
+//! (`yubico:piv-extensions§SET PIN RETRIES`).
+
+use ybkit::Command;
+use ybkit::piv::auth::ManagementKeyAlgorithm;
+use ybkit::piv::{ManagementKeyTouch, command};
+use zeroize::{Zeroize, Zeroizing};
+
+use super::card::{
+    Key, algorithm_name, ask_management_key, ask_pin, authenticate, change, hex_key, key_length,
+    management_algorithm, open, require, unlock, verify_pin,
+};
+use crate::admin::{Host, ask_new, confirm};
+use crate::report::hex;
+
+/// `AES` management keys (`yubico:piv-commands`, "Set management key").
+const AES_SINCE: [u8; 3] = [5, 4, 2];
+/// The touch requirement "is available on only 4 and 5" (the same section).
+const TOUCH_SINCE: [u8; 3] = [4, 0, 0];
+
+/// `SET MANAGEMENT KEY`, the library's: `Triple-DES` only, as the page shows it.
+fn set_key(algorithm: ManagementKeyAlgorithm, key: &[u8], touch: bool) -> Result<Command, String> {
+    let touch = if touch {
+        ManagementKeyTouch::Always
+    } else {
+        ManagementKeyTouch::Never
+    };
+    if algorithm != ManagementKeyAlgorithm::TripleDes {
+        return Err("setting an AES management key is not built; nothing was changed".to_owned());
+    }
+    let key = <&[u8; 24]>::try_from(key).map_err(|_| "a Triple-DES key is 24 bytes")?;
+    Ok(command::set_management_key(key, touch))
+}
+
+/// Ask for the new key twice.
+fn ask_new_key(host: &mut impl Host) -> Result<Key, String> {
+    let wrong = "a management key is 32, 48 or 64 hexadecimal digits; nothing was sent";
+    let typed = ask_new(host, "management key (hexadecimal)", |typed| {
+        hex_key(typed).map(drop).ok_or_else(|| wrong.to_owned())
+    })?;
+    hex_key(&typed).ok_or_else(|| wrong.to_owned())
+}
+
+/// A new random key, shown before it is sent, so that it cannot be set and then lost.
+fn generate_key(algorithm: ManagementKeyAlgorithm, host: &mut impl Host) -> Result<Key, String> {
+    let mut key = Zeroizing::new(vec![0; key_length(algorithm)]);
+    host.random(&mut key)?;
+    let text = Zeroizing::new(hex(&key));
+    host.say(&format!(
+        "new {} management key. KEEP IT; it is in force only if this command says so:\n{}",
+        algorithm_name(algorithm),
+        text.as_str()
+    ));
+    Ok(key)
+}
+
+pub fn change_key(
+    wanted: Option<ManagementKeyAlgorithm>,
+    generate: bool,
+    touch: bool,
+    reader: &str,
+    host: &mut impl Host,
+) -> Result<String, String> {
+    // A key to be drawn needs its length before the card is opened.
+    if generate && wanted.is_none() {
+        return Err("--generate needs --algorithm tdes|aes128|aes192|aes256".to_owned());
+    }
+    confirm(
+        host,
+        "CHANGE-MANAGEMENT-KEY",
+        &format!(
+            "This replaces the PIV management key on: {reader}\nIf the new key is lost, only a PIV \
+             reset, which erases every key, brings management back"
+        ),
+    )?;
+    let current = ask_management_key(host)?;
+    let new = match wanted {
+        Some(algorithm) if generate => generate_key(algorithm, host)?,
+        _ => {
+            let new = ask_new_key(host)?;
+            if wanted.is_some_and(|algorithm| new.len() != key_length(algorithm)) {
+                return Err(
+                    "the new key does not have the length of that algorithm; nothing was sent"
+                        .to_owned(),
+                );
+            }
+            new
+        }
+    };
+    if touch {
+        host.say("afterwards, using the management key needs a touch");
+    }
+    host.say("if the current key needs a touch, touch it when the card asks");
+    host.with_card(reader, &mut |card| {
+        let version = open(card)?;
+        let old_algorithm = management_algorithm(card, version)?;
+        let algorithm = wanted.unwrap_or(old_algorithm);
+        if algorithm != ManagementKeyAlgorithm::TripleDes {
+            require(version, AES_SINCE, "an AES management key")?;
+        }
+        if touch {
+            require(version, TOUCH_SINCE, "a touch requirement")?;
+        }
+        if new.len() != key_length(algorithm) {
+            return Err(format!(
+                "a {} key is {} bytes; nothing was changed",
+                algorithm_name(algorithm),
+                key_length(algorithm)
+            ));
+        }
+        authenticate(card, old_algorithm, &current)?;
+        let mut request = set_key(algorithm, &new, touch)?;
+        let written = change(card, &request, "set management key");
+        request.data.zeroize();
+        written?;
+        // Shows that the card holds the key that was meant.
+        unlock(card, version, &new).map_err(|error| {
+            format!(
+                "the card took the command, but the new key did not authenticate afterwards: \
+                 {error}. Keep both the old and the new key"
+            )
+        })?;
+        Ok(format!(
+            "the PIV management key is changed ({}), and the new one authenticates",
+            algorithm_name(algorithm)
+        ))
+    })
+}
+
+pub fn set_retries(
+    pin_tries: u8,
+    puk_tries: u8,
+    reader: &str,
+    host: &mut impl Host,
+) -> Result<String, String> {
+    confirm(
+        host,
+        "RESET-PIN-AND-PUK",
+        &format!(
+            "This sets {pin_tries} PIN tries and {puk_tries} PUK tries on: {reader}\nIt also puts \
+             the PIN and the PUK back to their DEFAULTS, which anyone knows (PIN 123456, PUK \
+             12345678). Change both afterwards"
+        ),
+    )?;
+    let key = ask_management_key(host)?;
+    let pin = ask_pin(host)?;
+    host.with_card(reader, &mut |card| {
+        let version = open(card)?;
+        unlock(card, version, &key)?;
+        verify_pin(card, version, &pin)?;
+        change(
+            card,
+            &command::set_pin_retries(pin_tries, puk_tries),
+            "set PIN retries",
+        )?;
+        Ok(format!(
+            "PIN tries: {pin_tries}, PUK tries: {puk_tries}. The PIN and the PUK are now the \
+             DEFAULTS: change them with `piv change-pin` and `piv change-puk`"
+        ))
+    })
+}

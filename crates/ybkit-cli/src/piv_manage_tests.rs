@@ -1,0 +1,948 @@
+//! The `PIV` management command lines over a fake terminal and card: the exact bytes, and that a
+//! refusal sends nothing it should not. Every `PIN`, certificate and private key is invented; the
+//! management keys are those of published cipher examples.
+
+use std::collections::VecDeque;
+
+use sha2::{Digest, Sha256, Sha384};
+use ybkit::piv::auth::ManagementKeyAlgorithm as Management;
+
+use super::card::encrypt_block;
+use super::x509;
+use crate::admin::{Host, run};
+use crate::openpgp::manage::pem;
+use crate::pcsc::Transmit;
+
+const NOW: u64 = 1_000_000_000;
+const PIN: &str = "246802";
+const OK: &[u8] = &[0x90, 0x00];
+
+/// Hexadecimal, spaces ignored.
+fn h(text: &str) -> Vec<u8> {
+    let digits: Vec<u8> = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| u8::try_from(c.to_digit(16).unwrap()).unwrap())
+        .collect();
+    assert_eq!(digits.len() % 2, 0, "{text}");
+    digits.chunks(2).map(|p| p[0] << 4 | p[1]).collect()
+}
+
+fn cat(parts: &[&[u8]]) -> Vec<u8> {
+    parts.concat()
+}
+
+fn ok(data: &[u8]) -> Vec<u8> {
+    cat(&[data, OK])
+}
+
+// `nist:sp800-38a§F.1.1`, `§F.1.3`, `§F.1.5`, the first block of each.
+const PLAIN: &str = "6bc1bee22e409f96e93d7e117393172a";
+const AES128_KEY: &str = "2b7e151628aed2a6abf7158809cf4f3c";
+const AES128_OUT: &str = "3ad77bb40d7a3660a89ecaf32466ef97";
+const AES192_KEY: &str = "8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b";
+const AES192_OUT: &str = "bd334f1d6e45f25ff712a214571fa5cc";
+const AES256_KEY: &str = "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4";
+const AES256_OUT: &str = "f3eed1bdb5d2a03c064b5a7e3db181f8";
+// `nist:sp800-67r1` Appendix B.1, three keys, first block.
+const TDES_KEY: &str = "0123456789abcdef23456789abcdef01456789abcdef0123";
+const TDES_PLAIN: &str = "5468652071756663";
+const TDES_OUT: &str = "a826fd8ce53b855f";
+
+struct FakeCard<'a> {
+    sent: &'a mut Vec<Vec<u8>>,
+    answers: &'a mut VecDeque<Vec<u8>>,
+}
+
+impl Transmit for FakeCard<'_> {
+    fn transmit(&mut self, command: &[u8]) -> Result<Vec<u8>, String> {
+        self.sent.push(command.to_vec());
+        self.answers
+            .pop_front()
+            .ok_or_else(|| "the fake card has no answer".to_owned())
+    }
+}
+
+#[derive(Default)]
+struct Fake {
+    typed: VecDeque<String>,
+    said: Vec<String>,
+    opened: usize,
+    sent: Vec<Vec<u8>>,
+    answers: VecDeque<Vec<u8>>,
+    random: VecDeque<Vec<u8>>,
+    file: Vec<u8>,
+    written: Vec<(String, Vec<u8>)>,
+}
+
+impl Host for Fake {
+    type Hid = std::io::Cursor<Vec<u8>>;
+
+    fn say(&mut self, line: &str) {
+        self.said.push(line.to_owned());
+    }
+
+    fn input_visible(&self) -> bool {
+        false
+    }
+
+    fn read_line(&mut self) -> Result<String, String> {
+        self.typed
+            .pop_front()
+            .ok_or_else(|| "standard input ended; nothing was sent".to_owned())
+    }
+
+    fn readers(&mut self) -> Result<Vec<String>, String> {
+        panic!("the readers are not listed")
+    }
+
+    fn with_card(
+        &mut self,
+        reader: &str,
+        session: &mut dyn FnMut(&mut dyn Transmit) -> Result<String, String>,
+    ) -> Result<String, String> {
+        assert_eq!(reader, "FakeReader");
+        self.opened += 1;
+        session(&mut FakeCard {
+            sent: &mut self.sent,
+            answers: &mut self.answers,
+        })
+    }
+
+    fn now(&self) -> u64 {
+        NOW
+    }
+
+    fn open_hid(&mut self, _: &str) -> Result<Self::Hid, String> {
+        panic!("no HID device is opened")
+    }
+
+    fn random(&mut self, buffer: &mut [u8]) -> Result<(), String> {
+        let draw = self.random.pop_front().expect("an unexpected random draw");
+        assert_eq!(draw.len(), buffer.len(), "the size of a random draw");
+        buffer.copy_from_slice(&draw);
+        Ok(())
+    }
+
+    fn read_file(&mut self, _: &str) -> Result<Vec<u8>, String> {
+        Ok(self.file.clone())
+    }
+
+    fn write_new_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        self.written.push((path.to_owned(), bytes.to_vec()));
+        Ok(())
+    }
+}
+
+/// What the card is expected to be sent, each with what it answers.
+#[derive(Default, Clone)]
+struct Script(Vec<(Vec<u8>, Vec<u8>)>);
+
+impl Script {
+    fn step(mut self, sent: Vec<u8>, answer: Vec<u8>) -> Self {
+        self.0.push((sent, answer));
+        self
+    }
+
+    /// `SELECT` and `GET VERSION`.
+    fn open(version: [u8; 3]) -> Self {
+        Self::default()
+            .step(h("00 a4 04 00 09 a00000030800001000 00"), OK.to_vec())
+            .step(h("00 fd 00 00"), ok(&version))
+    }
+
+    /// `GET METADATA` of the management key, `yubico:piv-metadata`'s example with the algorithm.
+    fn management(self, algorithm: u8) -> Self {
+        let answer = cat(&[&[1, 1, algorithm], &h("02 02 00 01 05 01 00")]);
+        self.step(h("00 f7 00 9b"), ok(&answer))
+    }
+
+    /// The two commands of single authentication.
+    fn authenticate(self, algorithm: u8, challenge: &str, response: &str) -> Self {
+        let (challenge, response) = (h(challenge), h(response));
+        let n = u8::try_from(challenge.len()).unwrap();
+        let request = vec![0, 0x87, algorithm, 0x9b, 4, 0x7c, 2, 0x81, 0];
+        let asked = cat(&[&[0x7c, n + 2, 0x81, n], &challenge]);
+        let answer = cat(&[
+            &[0, 0x87, algorithm, 0x9b, n + 4, 0x7c, n + 2, 0x82, n],
+            &response,
+        ]);
+        self.step(request, ok(&asked)).step(answer, OK.to_vec())
+    }
+
+    /// Unlocking a card with a `Triple-DES` management key, after whatever was read.
+    fn unlock(self) -> Self {
+        self.management(3).authenticate(3, TDES_PLAIN, TDES_OUT)
+    }
+
+    /// A 5.7 card, unlocked.
+    fn unlocked() -> Self {
+        Self::open([5, 7, 4]).unlock()
+    }
+}
+
+/// Run `ybkit <line> --reader FakeReader` with what is typed and what the card answers.
+fn go(line: &str, typed: &[&str], script: &Script, fake: &mut Fake) -> Result<String, String> {
+    let mut words: Vec<&str> = line.split(' ').collect();
+    words.extend(["--reader", "FakeReader"]);
+    fake.typed = typed.iter().map(|&t| t.to_owned()).collect();
+    fake.answers = script.0.iter().map(|(_, a)| a.clone()).collect();
+    run(&words, fake)
+}
+
+/// The same, and require that exactly the script's commands were sent.
+fn exact(line: &str, typed: &[&str], script: &Script, fake: &mut Fake) -> Result<String, String> {
+    let result = go(line, typed, script, fake);
+    let expected: Vec<Vec<u8>> = script.0.iter().map(|(s, _)| s.clone()).collect();
+    assert_eq!(fake.sent, expected, "{line}: {result:?}");
+    result
+}
+
+fn with_file(file: Vec<u8>) -> Fake {
+    Fake {
+        file,
+        ..Fake::default()
+    }
+}
+
+#[test]
+fn a_challenge_is_encrypted_as_the_cipher_examples_show() {
+    for (algorithm, key, plain, out) in [
+        (Management::Aes128, AES128_KEY, PLAIN, AES128_OUT),
+        (Management::Aes192, AES192_KEY, PLAIN, AES192_OUT),
+        (Management::Aes256, AES256_KEY, PLAIN, AES256_OUT),
+        (Management::TripleDes, TDES_KEY, TDES_PLAIN, TDES_OUT),
+    ] {
+        assert_eq!(encrypt_block(algorithm, &h(key), &h(plain)), Ok(h(out)));
+        // Not one block, or a key of another length: refused.
+        assert!(encrypt_block(algorithm, &h(key), &h("0011")).is_err());
+        assert!(encrypt_block(algorithm, &h("00"), &h(plain)).is_err());
+    }
+}
+
+// --- change-management-key ---
+
+#[test]
+fn changing_a_triple_des_key_authenticates_sets_and_authenticates_again() {
+    let new = "111111111111111122222222222222223333333333333333";
+    let response = encrypt_block(Management::TripleDes, &h(new), &h(TDES_PLAIN)).unwrap();
+    let response = crate::report::hex(&response);
+    let script = Script::unlocked()
+        .step(cat(&[&h("00 ff ff ff 1b 03 9b 18"), &h(new)]), OK.to_vec())
+        .management(3)
+        .authenticate(3, TDES_PLAIN, &response);
+    let mut fake = Fake::default();
+    let text = exact(
+        "piv access change-management-key",
+        &["CHANGE-MANAGEMENT-KEY", TDES_KEY, new, new],
+        &script,
+        &mut fake,
+    )
+    .unwrap();
+    assert!(text.contains("(tdes)"), "{text}");
+    assert!(!text.contains("1111") && !fake.said.join(" ").contains("1111"));
+}
+
+#[test]
+fn an_aes_key_is_refused_before_5_4_2_and_the_key_is_not_used() {
+    // Before 5.3 there is no metadata and the current key is Triple-DES.
+    let script = Script::open([5, 2, 7]);
+    let error = exact(
+        "piv access change-management-key --algorithm aes128",
+        &["CHANGE-MANAGEMENT-KEY", TDES_KEY, AES128_KEY, AES128_KEY],
+        &script,
+        &mut Fake::default(),
+    )
+    .unwrap_err();
+    assert!(error.contains("5.4.2"), "{error}");
+}
+
+#[test]
+fn a_wrong_management_key_stops_after_the_one_answer() {
+    let mut script = Script::open([5, 7, 4])
+        .step(h("00 f7 00 9a"), ok(&h("01 01 11")))
+        .unlock();
+    script.0.last_mut().unwrap().1 = h("69 82");
+    let error = exact(
+        "piv keys delete 9a",
+        &["DELETE-KEY", TDES_KEY],
+        &script,
+        &mut Fake::default(),
+    )
+    .unwrap_err();
+    assert!(error.contains("wrong"), "{error}");
+    assert!(!error.contains(TDES_KEY));
+}
+
+#[test]
+fn a_key_of_the_wrong_length_is_not_used() {
+    let script = Script::open([5, 7, 4]).management(0x0c);
+    let error = exact(
+        "piv certificates delete 9a",
+        &["DELETE-CERTIFICATE", TDES_KEY],
+        &script,
+        &mut Fake::default(),
+    )
+    .unwrap_err();
+    assert!(error.contains("aes256"), "{error}");
+}
+
+#[test]
+fn the_word_default_is_the_factory_key() {
+    let factory = h("010203040506070801020304050607080102030405060708");
+    let response = encrypt_block(Management::TripleDes, &factory, &h(TDES_PLAIN)).unwrap();
+    let response = crate::report::hex(&response);
+    let script = Script::open([5, 7, 4])
+        .management(3)
+        .authenticate(3, TDES_PLAIN, &response)
+        .step(h("00 db 3f ff 07 5c 03 5fc105 53 00"), OK.to_vec());
+    exact(
+        "piv certificates delete 9a",
+        &["DELETE-CERTIFICATE", "default"],
+        &script,
+        &mut Fake::default(),
+    )
+    .unwrap();
+}
+
+// --- set-retries ---
+
+#[test]
+fn set_retries_authenticates_verifies_and_sends_fa() {
+    let script = Script::unlocked()
+        .step(h("00 f7 00 80"), ok(&h("01 01 ff 05 01 01 06 02 05 05")))
+        .step(h("00 20 00 80 08 32 34 36 38 30 32 ff ff"), OK.to_vec())
+        .step(h("00 fa 05 02"), OK.to_vec());
+    let mut fake = Fake::default();
+    let text = exact(
+        "piv access set-retries 5 2",
+        &["RESET-PIN-AND-PUK", TDES_KEY, PIN],
+        &script,
+        &mut fake,
+    )
+    .unwrap();
+    assert!(text.contains("DEFAULTS"));
+    assert!(fake.said.iter().any(|line| line.contains("DEFAULTS")));
+}
+
+#[test]
+fn a_wrong_pin_shows_the_tries_and_nothing_follows_and_a_blocked_one_is_not_sent() {
+    let wrong = Script::unlocked()
+        .step(h("00 f7 00 80"), ok(&h("01 01 ff 06 02 03 03")))
+        .step(h("00 20 00 80 08 32 34 36 38 30 32 ff ff"), h("63 c2"));
+    let typed = ["RESET-PIN-AND-PUK", TDES_KEY, PIN];
+    let line = "piv access set-retries 3 3";
+    let error = exact(line, &typed, &wrong, &mut Fake::default()).unwrap_err();
+    assert!(
+        error.contains("tries left: 2") && !error.contains(PIN),
+        "{error}"
+    );
+
+    let blocked = Script::unlocked().step(h("00 f7 00 80"), ok(&h("01 01 ff 06 02 03 00")));
+    let error = exact(line, &typed, &blocked, &mut Fake::default()).unwrap_err();
+    assert!(error.contains("blocked"), "{error}");
+}
+
+// --- keys ---
+
+/// An invented point: `04`, then sixty-four bytes.
+fn point() -> Vec<u8> {
+    let mut point = vec![4];
+    point.extend([0xab; 64]);
+    point
+}
+
+/// The `SubjectPublicKeyInfo` of [`point`] on `P-256`.
+fn p256_info() -> Vec<u8> {
+    cat(&[
+        &h("30 59 30 13 06 07 2a8648ce3d0201 06 08 2a8648ce3d030107 03 42 00"),
+        &point(),
+    ])
+}
+
+#[test]
+fn generate_sends_the_template_and_prints_the_public_key() {
+    let answer = cat(&[&h("7f49 43 86 41"), &point()]);
+    let script = Script::unlocked().step(h("00 47 00 9a 05 ac 03 80 01 11 00"), ok(&answer));
+    let text = exact(
+        "piv keys generate 9a --algorithm eccp256",
+        &["OVERWRITE-KEY", TDES_KEY],
+        &script,
+        &mut Fake::default(),
+    )
+    .unwrap();
+    assert_eq!(text, pem::encode_as("PUBLIC KEY", &p256_info()));
+}
+
+#[test]
+fn generate_with_policies_reads_them_back_and_says_when_they_differ() {
+    let answer = cat(&[&h("7f49 43 86 41"), &point()]);
+    let script = |policy: &str| {
+        Script::unlocked()
+            .step(
+                h("00 47 00 9c 0b ac 09 80 01 11 aa 01 03 ab 01 02 00"),
+                ok(&answer),
+            )
+            .step(
+                h("00 f7 00 9c"),
+                ok(&cat(&[&h("01 01 11 02 02"), &h(policy)])),
+            )
+    };
+    let line = "piv keys generate 9c --algorithm eccp256 --pin-policy always --touch-policy always";
+    let typed = ["OVERWRITE-KEY", TDES_KEY];
+    let text = exact(line, &typed, &script("03 02"), &mut Fake::default()).unwrap();
+    assert!(text.starts_with("-----BEGIN PUBLIC KEY-----"), "{text}");
+    let error = exact(line, &typed, &script("02 01"), &mut Fake::default()).unwrap_err();
+    assert!(error.contains("NOT with the policy"), "{error}");
+}
+
+#[test]
+fn an_rsa_2048_public_key_and_its_continuation_become_pem() {
+    let modulus = [0xc5; 256];
+    let answer = cat(&[
+        &h("7f49 82 01 09 81 82 01 00"),
+        &modulus,
+        &h("82 03 010001"),
+    ]);
+    let script = Script::unlocked()
+        .step(
+            h("00 47 00 82 05 ac 03 80 01 07 00"),
+            cat(&[&answer[..256], &h("61 0e")]),
+        )
+        .step(h("00 c0 00 00"), ok(&answer[256..]));
+    let text = exact(
+        "piv keys generate 82",
+        &["OVERWRITE-KEY", TDES_KEY],
+        &script,
+        &mut Fake::default(),
+    )
+    .unwrap();
+    let info = cat(&[
+        &h("30 82 01 22 30 0d 06 09 2a864886f70d010101 05 00 03 82 01 0f 00"),
+        &h("30 82 01 0a 02 82 01 01 00"),
+        &modulus,
+        &h("02 03 010001"),
+    ]);
+    assert_eq!(text, pem::encode_as("PUBLIC KEY", &info));
+}
+
+#[test]
+fn info_and_export_read_the_metadata_alone() {
+    let data = cat(&[&h("01 01 11 02 02 02 01 03 01 01 04 43 86 41"), &point()]);
+    let script = Script::open([5, 7, 4]).step(h("00 f7 00 9a"), ok(&data));
+    let text = exact("piv keys info 9a", &[], &script, &mut Fake::default()).unwrap();
+    assert!(
+        text.contains("algorithm: eccp256")
+            && text.contains("PIN policy: Once")
+            && text.contains("origin: Generated"),
+        "{text}"
+    );
+    let text = exact("piv keys export 9a", &[], &script, &mut Fake::default()).unwrap();
+    assert_eq!(text, pem::encode_as("PUBLIC KEY", &p256_info()));
+}
+
+#[test]
+fn attest_prints_the_certificate_and_changes_nothing() {
+    let der = h("30 03 02 01 05");
+    let script = Script::open([5, 7, 4]).step(h("00 f9 9e 00"), ok(&der));
+    let text = exact("piv keys attest 9e", &[], &script, &mut Fake::default()).unwrap();
+    assert_eq!(text, pem::encode(&der));
+    let old = Script::open([4, 2, 0]);
+    assert!(exact("piv keys attest 9e", &[], &old, &mut Fake::default()).is_err());
+}
+
+#[test]
+fn move_and_delete_look_first_then_authenticate_and_send_f6() {
+    let script = |look: &str, change: &str| {
+        Script::open([5, 7, 4])
+            .step(h(look), ok(&h("01 01 11")))
+            .unlock()
+            .step(h(change), OK.to_vec())
+    };
+    for (line, word, look, change) in [
+        ("piv keys move 9a 82", "MOVE-KEY", "9a", "00 f6 82 9a"),
+        ("piv keys delete 9c", "DELETE-KEY", "9c", "00 f6 ff 9c"),
+        (
+            "piv keys delete f9",
+            "DELETE-ATTESTATION-KEY",
+            "f9",
+            "00 f6 ff f9",
+        ),
+    ] {
+        let look = format!("00 f7 00 {look}");
+        exact(
+            line,
+            &[word, TDES_KEY],
+            &script(&look, change),
+            &mut Fake::default(),
+        )
+        .unwrap();
+    }
+    // No key there, or firmware without the command: the management key is not used.
+    let empty = Script::open([5, 7, 4]).step(h("00 f7 00 9d"), h("6a 88"));
+    let typed = ["DELETE-KEY", TDES_KEY];
+    assert!(exact("piv keys delete 9d", &typed, &empty, &mut Fake::default()).is_err());
+    let old = Script::open([5, 4, 3]);
+    assert!(exact("piv keys delete 9d", &typed, &old, &mut Fake::default()).is_err());
+}
+
+/// `ECPrivateKey` of an invented scalar on `P-256`.
+fn ec_key() -> Vec<u8> {
+    cat(&[
+        &h("30 31 02 01 01 04 20"),
+        &[0x11; 32],
+        &h("a0 0a 06 08 2a8648ce3d030107"),
+    ])
+}
+
+#[test]
+fn an_ec_private_key_is_imported_with_tag_06() {
+    let script = Script::unlocked()
+        .step(
+            cat(&[&h("00 fe 11 9d 25 06 20"), &[0x11; 32], &h("aa 01 02")]),
+            OK.to_vec(),
+        )
+        .step(
+            h("00 f7 00 9d"),
+            ok(&cat(&[&h("01 01 11 02 02 02 01 04 43 86 41"), &point()])),
+        );
+    for file in [
+        ec_key(),
+        pem::encode_as("EC PRIVATE KEY", &ec_key()).into_bytes(),
+    ] {
+        let text = exact(
+            "piv keys import 9d key.pem --pin-policy once",
+            &["OVERWRITE-KEY", TDES_KEY],
+            &script,
+            &mut with_file(file),
+        )
+        .unwrap();
+        assert!(text.contains("imported into slot 9d"), "{text}");
+        assert!(!text.contains("PRIVATE"));
+    }
+}
+
+#[test]
+fn an_rsa_private_key_is_filled_to_half_the_modulus_and_chained() {
+    let modulus = [0xc3; 128];
+    // p, q, dP, dQ, qInv: the second is one byte short and is filled.
+    let values: [Vec<u8>; 5] = [
+        vec![0xd1; 64],
+        vec![0x52; 63],
+        vec![0x53; 64],
+        vec![0x54; 64],
+        vec![0x55; 64],
+    ];
+    let mut body = x509::integer(&[0]);
+    body.extend(x509::integer(&modulus));
+    body.extend(x509::integer(&[1, 0, 1]));
+    body.extend(x509::integer(&[0x77; 128]));
+    for value in &values {
+        body.extend(x509::integer(value));
+    }
+    let key = x509::tlv(0x30, &[&body]);
+    let algorithm = h("30 0d 06 09 2a864886f70d010101 05 00");
+    let pkcs8 = x509::tlv(
+        0x30,
+        &[&x509::integer(&[0]), &algorithm, &x509::tlv(0x04, &[&key])],
+    );
+    let data = cat(&[
+        &h("01 40"),
+        &values[0],
+        &h("02 40 00"),
+        &values[1],
+        &h("03 40"),
+        &values[2],
+        &h("04 40"),
+        &values[3],
+        &h("05 40"),
+        &values[4],
+    ]);
+    assert_eq!(data.len(), 330);
+    let found = cat(&[
+        &h("01 01 06 04 81 88 81 81 80"),
+        &modulus,
+        &h("82 03 010001"),
+    ]);
+    let script = Script::unlocked()
+        .step(cat(&[&h("10 fe 06 9a ff"), &data[..255]]), OK.to_vec())
+        .step(cat(&[&h("00 fe 06 9a 4b"), &data[255..]]), OK.to_vec())
+        .step(h("00 f7 00 9a"), ok(&found));
+    exact(
+        "piv keys import 9a key.pem",
+        &["OVERWRITE-KEY", TDES_KEY],
+        &script,
+        &mut with_file(pem::encode_as("PRIVATE KEY", &pkcs8).into_bytes()),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_private_key_file_that_cannot_be_read_sends_nothing() {
+    for file in [
+        b"not a key".to_vec(),
+        pem::encode_as("ENCRYPTED PRIVATE KEY", &h("30 03 02 01 00")).into_bytes(),
+        h("30 05 02 01 01 04 00"),
+    ] {
+        let mut fake = with_file(file);
+        assert!(go("piv keys import 9a k", &[], &Script::default(), &mut fake).is_err());
+        assert_eq!((fake.opened, fake.said.len()), (0, 0));
+    }
+}
+
+// --- certificates ---
+
+#[test]
+fn export_reads_the_object_of_each_slot_and_takes_the_certificate_out() {
+    let der = h("30 03 02 01 05");
+    let answer = cat(&[&h("53 0c 70 05"), &der, &h("71 01 00 fe 00")]);
+    for (slot, tag) in [
+        ("9a", "5fc105"),
+        ("9c", "5fc10a"),
+        ("9d", "5fc10b"),
+        ("9e", "5fc101"),
+        ("82", "5fc10d"),
+        ("95", "5fc120"),
+        ("f9", "5fff01"),
+    ] {
+        let script = Script::open([5, 7, 4]).step(
+            cat(&[&h("00 cb 3f ff 05 5c 03"), &h(tag), &h("00")]),
+            ok(&answer),
+        );
+        let line = format!("piv certificates export {slot}");
+        let text = exact(&line, &[], &script, &mut Fake::default()).unwrap();
+        assert_eq!(text, pem::encode(&der), "{slot}");
+    }
+    let get = h("00 cb 3f ff 05 5c 03 5fc105 00");
+    let compressed = cat(&[&h("53 0c 70 05"), &der, &h("71 01 01 fe 00")]);
+    for answer in [ok(&compressed), h("6a 82")] {
+        let script = Script::open([5, 7, 4]).step(get.clone(), answer);
+        let line = "piv certificates export 9a";
+        assert!(exact(line, &[], &script, &mut Fake::default()).is_err());
+    }
+}
+
+#[test]
+fn a_long_certificate_is_stored_in_chained_parts_and_a_refused_part_ends_it() {
+    let mut der = h("30 82 02 54");
+    der.extend([0x5a; 596]);
+    let data = cat(&[
+        &h("5c 03 5fc105 53 82 02 61 70 82 02 58"),
+        &der,
+        &h("71 01 00 fe 00"),
+    ]);
+    assert_eq!(data.len(), 618);
+    let first = cat(&[&h("10 db 3f ff ff"), &data[..255]]);
+    let script = Script::unlocked()
+        .step(first.clone(), OK.to_vec())
+        .step(cat(&[&h("10 db 3f ff ff"), &data[255..510]]), OK.to_vec())
+        .step(cat(&[&h("00 db 3f ff 6c"), &data[510..]]), OK.to_vec());
+    let typed = ["OVERWRITE-CERTIFICATE", TDES_KEY];
+    let line = "piv certificates import 9a c.der";
+    exact(line, &typed, &script, &mut with_file(der.clone())).unwrap();
+
+    let refused = Script::unlocked().step(first, h("6a 84"));
+    let error = exact(line, &typed, &refused, &mut with_file(der)).unwrap_err();
+    assert!(error.contains("6A84"), "{error}");
+}
+
+#[test]
+fn delete_puts_an_empty_object_and_the_attestation_object_holds_the_certificate_alone() {
+    let script = Script::unlocked().step(h("00 db 3f ff 07 5c 03 5fc10a 53 00"), OK.to_vec());
+    exact(
+        "piv certificates delete 9c",
+        &["DELETE-CERTIFICATE", TDES_KEY],
+        &script,
+        &mut Fake::default(),
+    )
+    .unwrap();
+    let der = h("30 03 02 01 05");
+    let script = Script::unlocked().step(
+        cat(&[&h("00 db 3f ff 0e 5c 03 5fff01 53 07 70 05"), &der]),
+        OK.to_vec(),
+    );
+    exact(
+        "piv certificates import f9 c.der",
+        &["REPLACE-ATTESTATION-CERTIFICATE", TDES_KEY],
+        &script,
+        &mut with_file(der),
+    )
+    .unwrap();
+}
+
+/// `CN=A`.
+const NAME: &str = "30 0c 31 0a 30 08 06 03 550403 0c 01 41";
+/// An invented `ECDSA` signature.
+const SIGNATURE: &str = "30 06 02 01 01 02 01 02";
+
+#[test]
+fn a_self_signed_certificate_is_signed_after_the_pin_and_stored() {
+    let body = cat(&[
+        &h("30 81 b5 02 10 7f ffffffffffffffffffffffffffffff"),
+        &h("30 0a 06 08 2a8648ce3d040302"),
+        &h(NAME),
+        // 2001-09-09 01:46:40 and a day later, as `UTCTime`.
+        &h("30 1e 17 0d"),
+        b"010909014640Z",
+        &h("17 0d"),
+        b"010910014640Z",
+        &h(NAME),
+        &p256_info(),
+    ]);
+    let digest = Sha256::digest(&body);
+    let signature = h(SIGNATURE);
+    let certificate = cat(&[
+        &h("30 81 cf"),
+        &body,
+        &h("30 0a 06 08 2a8648ce3d040302 03 09 00"),
+        &signature,
+    ]);
+    let found = cat(&[&h("01 01 11 04 43 86 41"), &point()]);
+    let script = Script::open([5, 7, 4])
+        .step(h("00 f7 00 9a"), ok(&found))
+        .unlock()
+        .step(h("00 f7 00 80"), ok(&h("01 01 ff 06 02 03 03")))
+        .step(h("00 20 00 80 08 32 34 36 38 30 32 ff ff"), OK.to_vec())
+        .step(
+            cat(&[&h("00 87 11 9a 26 7c 24 82 00 81 20"), &digest, &h("00")]),
+            ok(&cat(&[&h("7c 0a 82 08"), &signature])),
+        )
+        .step(
+            cat(&[
+                &h("00 db 3f ff e2 5c 03 5fc105 53 81 da 70 81 d2"),
+                &certificate,
+                &h("71 01 00 fe 00"),
+            ]),
+            OK.to_vec(),
+        );
+    let mut fake = Fake {
+        random: [vec![0xff; 16]].into(),
+        ..Fake::default()
+    };
+    let text = exact(
+        "piv certificates generate 9a --subject CN=A --valid-days 1",
+        &["OVERWRITE-CERTIFICATE", TDES_KEY, PIN],
+        &script,
+        &mut fake,
+    )
+    .unwrap();
+    assert_eq!(text, pem::encode(&certificate));
+}
+
+#[test]
+fn a_request_is_signed_with_the_pin_and_no_management_key() {
+    let body = cat(&[&h("30 6e 02 01 00"), &h(NAME), &p256_info(), &h("a0 00")]);
+    let digest = Sha256::digest(&body);
+    let signature = h(SIGNATURE);
+    let signing = |script: Script| {
+        script
+            .step(h("00 20 00 80 08 32 34 36 38 30 32 ff ff"), OK.to_vec())
+            .step(
+                cat(&[&h("00 87 11 9e 26 7c 24 82 00 81 20"), &digest, &h("00")]),
+                ok(&cat(&[&h("7c 0a 82 08"), &signature])),
+            )
+    };
+    let request = cat(&[
+        &h("30 81 87"),
+        &body,
+        &h("30 0a 06 08 2a8648ce3d040302 03 09 00"),
+        &signature,
+    ]);
+    let expected = pem::encode_as("CERTIFICATE REQUEST", &request);
+    let found = cat(&[&h("01 01 11 04 43 86 41"), &point()]);
+    let new = signing(
+        Script::open([5, 7, 4])
+            .step(h("00 f7 00 9e"), ok(&found))
+            .step(h("00 f7 00 80"), ok(&h("01 01 ff"))),
+    );
+    let line = "piv certificates request 9e --subject CN=A";
+    let text = exact(line, &[PIN], &new, &mut Fake::default()).unwrap();
+    assert_eq!(text, expected);
+    // Before 5.3 the key comes from the file alone.
+    let old = signing(Script::open([5, 2, 4]));
+    let line = "piv certificates request 9e pub.pem --subject CN=A";
+    let file = pem::encode_as("PUBLIC KEY", &p256_info()).into_bytes();
+    let text = exact(line, &[PIN], &old, &mut with_file(file)).unwrap();
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn a_public_key_file_that_is_not_the_slots_key_stops_before_the_pin() {
+    let mut other = p256_info();
+    *other.last_mut().unwrap() ^= 1;
+    let found = cat(&[&h("01 01 11 04 43 86 41"), &point()]);
+    let script = Script::open([5, 7, 4]).step(h("00 f7 00 9a"), ok(&found));
+    let line = "piv certificates request 9a pub --subject CN=A";
+    let error = exact(line, &[PIN], &script, &mut with_file(other)).unwrap_err();
+    assert!(error.contains("not the key"), "{error}");
+}
+
+#[test]
+fn rsa_and_p384_are_signed_over_what_their_algorithms_name() {
+    let subject = |der: &[u8]| x509::read_public_key_info(der).unwrap();
+    let rsa = cat(&[
+        &h("30 82 01 22 30 0d 06 09 2a864886f70d010101 05 00 03 82 01 0f 00"),
+        &h("30 82 01 0a 02 82 01 01 00"),
+        &[0xc5; 256],
+        &h("02 03 010001"),
+    ]);
+    // `RFC 8017` §9.2: 00 01, `FF`, 00, `DigestInfo`. 202 bytes of `FF` for 2048 bits.
+    let block = cat(&[
+        &h("00 01"),
+        &[0xff; 202],
+        &h("00 3031300d060960864801650304020105000420"),
+        &Sha256::digest(b"abc"),
+    ]);
+    assert_eq!(super::certs::to_be_signed(&subject(&rsa), b"abc"), block);
+    let p384 = cat(&[
+        &h("30 76 30 10 06 07 2a8648ce3d0201 06 05 2b81040022 03 62 00 04"),
+        &[0xcd; 96],
+    ]);
+    assert_eq!(
+        super::certs::to_be_signed(&subject(&p384), b"abc"),
+        Sha384::digest(b"abc").to_vec()
+    );
+}
+
+#[test]
+fn a_name_is_encoded_last_part_first() {
+    // `RFC 4514` §2.1: the string starts with the last of the sequence. `\,` is a comma.
+    let name = cat(&[
+        &h("30 1a 31 0b 30 09 06 03 550406 13 02 7365"),
+        &h("31 0b 30 09 06 03 550403 0c 02 2c62"),
+    ]);
+    assert_eq!(x509::name("CN=\\,b,C=se"), Ok(name));
+    for bad in [
+        "", "A", "CN=", "CN=a+O=b", "XX=a", "C=swe", "CN= a", "CN=a ", "CN=a,", "CN=a\\",
+    ] {
+        assert!(x509::name(bad).is_err(), "{bad:?}");
+    }
+}
+
+// --- objects ---
+
+#[test]
+fn objects_are_read_and_written_by_name_or_tag() {
+    let script =
+        Script::open([5, 7, 4]).step(h("00 cb 3f ff 05 5c 03 5fc102 00"), ok(&h("53 03 aabbcc")));
+    for name in ["chuid", "5fc102"] {
+        let line = format!("piv objects export {name}");
+        let text = exact(&line, &[], &script, &mut Fake::default()).unwrap();
+        assert_eq!(text, "aabbcc");
+    }
+    let script = Script::open([5, 7, 4])
+        .step(h("00 f7 00 80"), ok(&h("01 01 ff")))
+        .step(h("00 20 00 80 08 32 34 36 38 30 32 ff ff"), OK.to_vec())
+        .step(h("00 cb 3f ff 05 5c 03 5fc109 00"), ok(&h("53 02 0102")));
+    let mut fake = Fake::default();
+    let text = exact("piv objects export printed out", &[PIN], &script, &mut fake).unwrap();
+    assert_eq!(fake.written, [("out".to_owned(), vec![1, 2])]);
+    assert!(!text.contains("0102"));
+    // What the PIN protects is not printed.
+    let mut fake = Fake::default();
+    let line = "piv objects export printed";
+    assert!(go(line, &[PIN], &Script::default(), &mut fake).is_err());
+    assert_eq!(fake.opened, 0);
+
+    let script =
+        Script::unlocked().step(h("00 db 3f ff 0a 5c 03 5fc102 53 03 aabbcc"), OK.to_vec());
+    let typed = ["OVERWRITE-OBJECT", TDES_KEY];
+    let line = "piv objects import chuid f";
+    exact(line, &typed, &script, &mut with_file(h("aabbcc"))).unwrap();
+    for name in ["printed", "discovery", "bitgt"] {
+        let mut fake = with_file(h("aa"));
+        let line = format!("piv objects import {name} f");
+        assert!(go(&line, &typed, &Script::default(), &mut fake).is_err());
+        assert_eq!(fake.opened, 0, "{name}");
+    }
+}
+
+// --- refusals ---
+
+#[test]
+fn without_the_confirmation_word_nothing_is_opened() {
+    for line in [
+        "piv access change-management-key",
+        "piv access set-retries 3 3",
+        "piv keys generate 9a",
+        "piv keys generate f9",
+        "piv keys import 9a k",
+        "piv keys move 9a 9c",
+        "piv keys delete 9a",
+        "piv keys delete f9",
+        "piv certificates import 9a c",
+        "piv certificates import f9 c",
+        "piv certificates delete 9a",
+        "piv certificates delete f9",
+        "piv certificates generate 9a --subject CN=A",
+        "piv objects import chuid c",
+    ] {
+        // A certificate for the certificate commands, a key for the import.
+        let file = if line.contains("keys import") {
+            ec_key()
+        } else {
+            h("30 03 02 01 05")
+        };
+        let mut fake = with_file(file);
+        let typed = ["yes", TDES_KEY, PIN];
+        let error = go(line, &typed, &Script::default(), &mut fake).unwrap_err();
+        assert!(error.contains("not confirmed"), "{line}: {error}");
+        assert_eq!((fake.opened, fake.typed.len()), (0, 2), "{line}");
+    }
+}
+
+#[test]
+fn a_bad_key_or_pin_opens_nothing_and_is_not_repeated() {
+    for (line, typed) in [
+        ("piv keys delete 9a", vec!["DELETE-KEY", "abcd"]),
+        ("piv keys delete 9a", vec!["DELETE-KEY", ""]),
+        (
+            "piv access set-retries 3 3",
+            vec!["RESET-PIN-AND-PUK", TDES_KEY, "12345"],
+        ),
+        (
+            "piv access change-management-key",
+            vec!["CHANGE-MANAGEMENT-KEY", TDES_KEY, AES128_KEY, AES192_KEY],
+        ),
+        (
+            "piv certificates request 9a --subject CN=A",
+            vec!["123456789"],
+        ),
+    ] {
+        let mut fake = Fake::default();
+        let error = go(line, &typed, &Script::default(), &mut fake).unwrap_err();
+        assert_eq!(fake.opened, 0, "{line}: {error}");
+        let last = typed.last().unwrap();
+        assert!(last.is_empty() || !error.contains(last), "{error}");
+    }
+}
+
+#[test]
+fn other_command_lines_are_refused_without_asking_for_anything() {
+    for line in [
+        "piv access set-retries 0 3",
+        "piv access set-retries 3 256",
+        "piv access change-management-key --generate",
+        "piv access change-management-key 010203",
+        "piv keys generate 9b",
+        "piv keys generate 96",
+        "piv keys generate 9a --algorithm ed25519",
+        "piv keys generate 9a --pin-policy",
+        "piv keys generate 9a --pin-policy once --pin-policy never",
+        "piv keys move 9a 9a",
+        "piv keys move f9 9a",
+        "piv keys move 9a f9",
+        "piv keys attest f9",
+        "piv certificates generate f9 --subject CN=A",
+        "piv certificates generate 9a",
+        "piv certificates generate 9a --subject CN=A --valid-days 0",
+        "piv certificates request 9a --subject CN=A --valid-days 3",
+        "piv objects export 9a",
+        "piv objects export 5fc100",
+    ] {
+        let mut fake = Fake::default();
+        let result = go(line, &[], &Script::default(), &mut fake);
+        assert!(result.is_err(), "{line}");
+        assert_eq!((fake.opened, fake.said.len()), (0, 0), "{line}");
+    }
+}

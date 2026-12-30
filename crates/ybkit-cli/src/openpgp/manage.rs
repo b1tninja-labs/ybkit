@@ -5,7 +5,7 @@
 //! A card with a key derivation function (`§4.3.2`) is sent the derived value of each `PIN` and
 //! code, as the parent module makes it; the resetting code has its own salt.
 
-mod pem;
+pub mod pem;
 
 pub use pem::FILE_LIMIT;
 

@@ -60,7 +60,7 @@ pub fn is_sequence(bytes: &[u8]) -> bool {
 }
 
 /// Strict base64: padded, no other character, pad bits zero (`RFC 4648` §3.2, §3.3, §3.5).
-fn decode(text: &[u8]) -> Option<Vec<u8>> {
+pub fn decode(text: &[u8]) -> Option<Vec<u8>> {
     if text.len() % 4 != 0 {
         return None;
     }
@@ -84,6 +84,11 @@ fn decode(text: &[u8]) -> Option<Vec<u8>> {
 
 /// The strict textual encoding (`RFC 7468` §3, figure 3): lines of 64 characters.
 pub fn encode(der: &[u8]) -> String {
+    encode_as("CERTIFICATE", der)
+}
+
+/// The same under another label (`RFC 7468` §7, §13).
+pub fn encode_as(label: &str, der: &[u8]) -> String {
     let mut body = Vec::with_capacity(der.len().div_ceil(3) * 4);
     for chunk in der.chunks(3) {
         let mut group = [0; 4];
@@ -97,11 +102,11 @@ pub fn encode(der: &[u8]) -> String {
             });
         }
     }
-    let mut text = format!("{BEGIN}\n");
+    let mut text = format!("-----BEGIN {label}-----\n");
     for line in body.chunks(64) {
         let _ = writeln!(text, "{}", String::from_utf8_lossy(line));
     }
-    text.push_str(END);
+    let _ = write!(text, "-----END {label}-----");
     text
 }
 

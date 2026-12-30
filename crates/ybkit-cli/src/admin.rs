@@ -12,7 +12,7 @@ use std::io::{Read, Write};
 use zeroize::Zeroizing;
 
 use crate::pcsc::Transmit;
-use crate::{config, device, fido, info, oath, oath_accounts, openpgp, otp_write, piv};
+use crate::{config, device, fido, info, oath, oath_accounts, openpgp, otp_write, piv, piv_manage};
 
 /// The lines of the usage text for these commands.
 pub const USAGE: &str = "  ybkit readers
@@ -42,6 +42,21 @@ pub const USAGE: &str = "  ybkit readers
   ybkit piv change-puk  --reader <name>
   ybkit piv unblock-pin --reader <name>            (with the PUK)
   ybkit piv reset       --reader <name>            (erases the PIV application)
+  ybkit piv access change-management-key [--algorithm tdes|aes128|aes192|aes256] [--generate] [--touch]
+                                                             --reader <name>
+  ybkit piv access set-retries <PIN tries> <PUK tries>       --reader <name>   (PIN and PUK to defaults)
+  ybkit piv keys info|export|attest|delete <slot>            --reader <name>
+  ybkit piv keys move <from> <to>                            --reader <name>
+  ybkit piv keys generate <slot> [--algorithm rsa1024|rsa2048|rsa3072|rsa4096|eccp256|eccp384]
+          [--pin-policy never|once|always] [--touch-policy never|always|cached] --reader <name>
+  ybkit piv keys import <slot> <file> [--pin-policy ...] [--touch-policy ...]   --reader <name>
+  ybkit piv certificates export|delete <slot>                --reader <name>
+  ybkit piv certificates import <slot> <file>                --reader <name>   (PEM or DER)
+  ybkit piv certificates generate <slot> [<public key file>] --subject <name> [--valid-days <n>]
+                                                             --reader <name>
+  ybkit piv certificates request <slot> [<public key file>] --subject <name>    --reader <name>
+  ybkit piv objects export <object> [<new file>]             --reader <name>
+  ybkit piv objects import <object> <file>                   --reader <name>
   ybkit oath reset      --reader <name>            (erases the OATH application)
   ybkit fido reset      --device <HID path or Windows instance id>   (erases FIDO)
   ybkit oath access change          --reader <name>   (set or change the password; asks first)
@@ -62,7 +77,9 @@ pub const USAGE: &str = "  ybkit readers
 A first FIDO PIN asks for a confirmation word too.
 
 The reader or device must be named. PINs, passwords, slot secrets and access codes are read from
-standard input, never from the command line; slot secrets and access codes are typed as hexadecimal.";
+standard input, never from the command line; slot secrets and access codes are typed as hexadecimal.
+So is a PIV management key; the word default means the factory one. A PIV <slot> is 9a, 9c, 9d,
+9e, f9 or 82 to 95; a subject is written like CN=Name,O=Organisation.";
 
 /// What these commands need from the world, so that a test can stand in for all of it.
 pub trait Host {
@@ -88,6 +105,17 @@ pub trait Host {
     fn open_hid(&mut self, path: &str) -> Result<Self::Hid, String>;
     /// Fill `buffer` from the operating system's random source.
     fn random(&mut self, buffer: &mut [u8]) -> Result<(), String>;
+    /// Write a file that does not exist yet; one that does is left alone.
+    fn write_new_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let failed = |error| format!("cannot write the file named: {error}");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(failed)?
+            .write_all(bytes)
+            .map_err(failed)
+    }
     /// The bytes of a file the command line names, never more than one past
     /// [`openpgp::manage::FILE_LIMIT`].
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>, String> {
@@ -159,6 +187,15 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
             let action = openpgp::Action::parse(action).ok_or_else(usage)?;
             openpgp::run(action, reader, host)
         }
+        [
+            "piv",
+            group @ ("access" | "keys" | "certificates" | "objects"),
+            ref words @ ..,
+            "--reader",
+            reader,
+        ] if !reader.is_empty() => piv_manage::Manage::parse(group, words)
+            .ok_or_else(usage)?
+            .run(reader, host),
         ["piv", action, "--reader", reader] if !reader.is_empty() => {
             let action = piv::Action::parse(action).ok_or_else(usage)?;
             piv::run(action, reader, host)
