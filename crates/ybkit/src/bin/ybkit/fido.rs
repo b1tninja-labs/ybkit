@@ -18,6 +18,7 @@ use crate::report::hex;
 
 pub mod config;
 pub mod manage;
+pub mod u2f;
 
 /// The sub-commands of `authenticatorClientPIN` (`§6.5.5`).
 const GET_PIN_RETRIES: u64 = 1;

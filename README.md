@@ -57,6 +57,17 @@ Before `oath access change` sends anything it asks for a word (`SET-OATH-PASSWOR
 commands show the PIN tries left before asking, send the PIN once and never retry. A FIDO PIN must be printable ASCII
 here.
 
+## The U2F PIN of a YubiKey 4 FIPS
+
+    ybkit fido access change-pin --u2f --device <path or instance id>
+    ybkit fido access change-pin --u2f --no-current-pin --device <path or instance id>
+
+The first changes the U2F PIN, the second sets the first one, which **puts U2F in FIPS mode and cannot be removed**.
+**Three wrong current PINs in a row block the U2F application**, and the key does not say how many are left. Only a U2F
+reset clears that: it loses every U2F registration, and the key **can never be put in FIPS mode again**. The PIN is 6 to
+32 printable ASCII characters, asked for on standard input, and sent once. How the command is framed over USB is
+inferred from the FIDO U2F specifications (`docs/sources.md`), and it has **never been tried on a key**.
+
 ## FIDO settings, credentials and fingerprints
 
     ybkit fido access verify-pin --device <path or instance id>
@@ -133,7 +144,8 @@ reading what it says: its pacing options are the bits that mean touch and short 
 
 They go over PC/SC only, and Yubico's page says writing a slot over USB CCID is disabled after firmware 5, so a current
 key on USB may refuse. Tested against fake devices only, never against a key. Where `chalresp` keeps its secret and the
-bytes of `delete` are inferred (`docs/sources.md`): check a slot before relying on it. Not built: `static`.
+bytes of `delete` are inferred (`docs/sources.md`): check a slot before relying on it. Not built: `static`, since
+no served page says how a password is laid into a slot (`docs/sources.md`).
 
 ## OpenPGP keys and certificates
 
@@ -191,6 +203,7 @@ only.
 ## Configuration and OATH accounts
 
     ybkit config usb --device <path or instance id> [--enable <app>] [--disable <app>] [--lock-code] ...
+    ybkit config nfc --device <path or instance id> [--enable <app>] [--disable <app>] [--lock-code] ...
     ybkit config set-lock-code --device <path or instance id> [--lock-code] [--clear]
     ybkit oath accounts add <account> --reader <name> [--issuer <issuer>] ...
     ybkit oath accounts add --uri [--touch] [--force] --reader <name>
@@ -203,8 +216,10 @@ error, since nothing can show that it took. Account names are listed as `delete`
 unprintable characters is listed as `(escaped) ...` and no command acts on it. `oath accounts add --generate` makes a secret instead and prints it once. `config usb` will not leave both FIDO applications disabled, since `ybkit` writes
 configuration only through them. When the OATH application has
 a password, the account commands ask for it. `oath accounts add --uri` reads a whole `otpauth://` URI from standard
-input. `config nfc`, `config mode` and the U2F PIN are not supported. Tested
-against fake devices only.
+input. `config mode` is not supported. Tested against fake devices only.
+
+`config nfc` changes which applications answer over NFC, and also takes `--enable-all` and `--disable-all`. It is written
+over USB. Yubico's pages give two different tags for it; `ybkit` sends `0x0e` (`docs/sources.md`) and reads the key back.
 
 ## PIV keys and certificates
 

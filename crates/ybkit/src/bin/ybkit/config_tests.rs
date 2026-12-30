@@ -313,7 +313,33 @@ fn refusals_before_the_device_is_opened() {
         ),
         ("set-lock-code --device d --clear", &["yes"]),
         ("set-lock-code --device d --new 00", &[]),
-        ("nfc --device d --disable oath", &[]),
+        ("nfc --device d", &[]),
+        ("nfc --device d --disable oath", &["WRITE-CONFIG"]),
+        (
+            "nfc --device d --disable oath --touch-eject",
+            &["DISABLE-APPLICATIONS"],
+        ),
+        (
+            "nfc --device d --disable oath --no-remote-wakeup",
+            &["DISABLE-APPLICATIONS"],
+        ),
+        (
+            "nfc --device d --disable oath --autoeject-timeout 1",
+            &["DISABLE-APPLICATIONS"],
+        ),
+        (
+            "nfc --device d --disable oath --chalresp-timeout 1",
+            &["DISABLE-APPLICATIONS"],
+        ),
+        (
+            "nfc --device d --enable-all --disable-all",
+            &["DISABLE-APPLICATIONS"],
+        ),
+        (
+            "nfc --device d --disable-all --enable oath",
+            &["DISABLE-APPLICATIONS"],
+        ),
+        ("usb --device d --disable-all", &["DISABLE-APPLICATIONS"]),
     ] {
         let mut key = fake(typed, &[usual(0x023f)]);
         let error = go(words, &mut key).unwrap_err();
@@ -396,6 +422,98 @@ fn a_key_that_does_not_take_the_change_is_reported_and_not_retried() {
     let error = go("usb --device d --disable oath", &mut key).unwrap_err();
     assert!(error.contains("unknown"), "{error}");
     assert_eq!(after_init(&key).len(), 2);
+}
+
+/// [`usual`] with the two `NFC` fields, everything supported there too.
+fn with_nfc(usb: u16, nfc: u16) -> Vec<u8> {
+    let mut data = usual(usb);
+    let [high, low] = nfc.to_be_bytes();
+    data.extend([0x0d, 2, 0x02, 0x3f, 0x0e, 2, high, low]);
+    data[0] += 8;
+    data
+}
+
+#[test]
+fn an_nfc_application_is_disabled_under_tag_0e_and_usb_is_left_alone() {
+    let mut key = fake(
+        &["DISABLE-APPLICATIONS"],
+        &[with_nfc(0x023f, 0x023f), with_nfc(0x023f, 0x021f)],
+    );
+    let said = go("nfc --device /dev/fake --disable oath", &mut key).unwrap();
+    assert!(said.contains("new configuration"));
+    assert_eq!(written(&key), [4, 0x0e, 2, 0x02, 0x1f]);
+    assert!(key.said[0].contains("disables oath over NFC"));
+}
+
+#[test]
+fn every_nfc_application_can_be_turned_off_and_on() {
+    let mut key = fake(
+        &["DISABLE-APPLICATIONS"],
+        &[with_nfc(0x023f, 0x023f), with_nfc(0x023f, 0x0004)],
+    );
+    // The CCID bit has no name here, so it goes back as read.
+    go("nfc --device d --disable-all", &mut key).unwrap();
+    assert_eq!(written(&key), [4, 0x0e, 2, 0x00, 0x04]);
+
+    let mut key = fake(
+        &["WRITE-CONFIG"],
+        &[with_nfc(0x023f, 0x0000), with_nfc(0x023f, 0x023b)],
+    );
+    go("nfc --device d --enable-all", &mut key).unwrap();
+    assert_eq!(written(&key), [4, 0x0e, 2, 0x02, 0x3b]);
+}
+
+#[test]
+fn an_nfc_change_takes_the_lock_code_first() {
+    let lock = |mut data: Vec<u8>| {
+        let at = data.windows(2).position(|pair| pair == [0x0a, 1]).unwrap();
+        data[at + 2] = 1;
+        data
+    };
+    let mut key = fake(
+        &["DISABLE-APPLICATIONS", OLD],
+        &[
+            lock(with_nfc(0x023f, 0x023f)),
+            lock(with_nfc(0x023f, 0x023d)),
+        ],
+    );
+    go("nfc --device d --disable u2f --lock-code", &mut key).unwrap();
+    let mut expected = vec![22, 0x0b, 16];
+    expected.extend(OLD_BYTES);
+    expected.extend([0x0e, 2, 0x02, 0x3d]);
+    assert_eq!(written(&key), expected);
+}
+
+#[test]
+fn an_nfc_change_the_key_does_not_report_is_not_called_done() {
+    let same = with_nfc(0x023f, 0x023f);
+    let mut key = fake(&["DISABLE-APPLICATIONS"], &[same.clone(), same]);
+    let error = go("nfc --device d --disable oath", &mut key).unwrap_err();
+    assert!(error.contains("does not report it"), "{error}");
+    written(&key);
+}
+
+#[test]
+fn nfc_refusals_after_the_read_send_no_write() {
+    for (words, typed, before, why) in [
+        (
+            "nfc --device d --disable oath",
+            "DISABLE-APPLICATIONS",
+            usual(0x023f),
+            "its NFC applications",
+        ),
+        (
+            "nfc --device d --enable piv",
+            "WRITE-CONFIG",
+            with_nfc(0x023f, 0x023f),
+            "already has",
+        ),
+    ] {
+        let mut key = fake(&[typed], &[before]);
+        let error = go(words, &mut key).unwrap_err();
+        assert!(error.contains(why), "{words}: {error}");
+        only_read(&key);
+    }
 }
 
 #[test]

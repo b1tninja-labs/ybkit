@@ -45,7 +45,8 @@ A row that names two needs has both.
 | `config usb --list`, `config nfc --list` | `info` | done | shown as supported and enabled applications |
 | `config usb --enable`, `--disable`, `--enable-all`, timeouts, touch eject | `config usb --device` | done | firmware 5, over `FIDO` `HID` only; refuses to leave neither `u2f` nor `fido2` on `USB`; no reboot, so unplug the key afterwards; also `--remote-wakeup` |
 | `config usb --lock-code`, `config set-lock-code` (`--clear`) | `config usb --lock-code`, `config set-lock-code` | done | codes from standard input; `--generate` is not built |
-| `config nfc --enable`, `--disable`, `--restrict` | | needs a specification | the pages disagree on the NFC write tag (`docs/sources.md`) |
+| `config nfc --enable`, `--disable`, `--enable-all`, `--disable-all` (`--lock-code`) | `config nfc --device` | done | firmware 5, over `FIDO` `HID` only; the write tag `0e` is inferred, since the pages disagree (`docs/sources.md`); unplug the key afterwards |
+| `config nfc --restrict` | | needs a specification | no served page says what it writes |
 | `config mode` | | needs a specification | keys before the 5 series; no page gives a whole `APDU` (`docs/sources.md`) |
 | `config reset` | `config reset --reader` | done | Bio Multi-protocol only, over `CCID`; erases `FIDO` and `PIV`; asks `ERASE-YUBIKEY`; reads the device information first and refuses any key not identified as that edition |
 
@@ -56,7 +57,7 @@ A row that names two needs has both.
 | `fido info` | `fido info --device` | done | `authenticatorGetInfo` as sent, and the PIN tries left when a PIN is set |
 | `fido reset` | `fido reset --device` | done | |
 | `fido access change-pin` | `fido access change-pin --device` | done | sets a PIN when none is set, after `SET-FIDO-PIN`; printable `ASCII` only |
-| `fido access change-pin --u2f` | | needs a specification | the `U2F` PIN of FIPS 4 keys; the pages disagree on the wrapper (`docs/sources.md`) |
+| `fido access change-pin --u2f` | `fido access change-pin --u2f --device` | done | the `U2F` PIN of FIPS 4 keys; the framing is inferred (`docs/sources.md`); `--no-current-pin` sets the first one; **three wrong tries block `U2F`**, and a reset ends FIPS mode |
 | `fido access verify-pin` | `fido access verify-pin --device` | done | `getPinToken`; one try if wrong |
 | `fido access force-change` | `fido access force-change --device` | done | needs a `PIN`; asks `FORCE-PIN-CHANGE` |
 | `fido access set-min-length` (`--rp-id`) | `fido access set-min-length <length> [--rp-id]... --device` | done | needs a `PIN`; 63 at most; it only goes up |
@@ -118,7 +119,7 @@ Over `CCID` only: no served page gives the `HID` report framing. `yubico:otp-con
 |---|---|---|---|
 | `otp info` | `otp info --reader` | done | which byte carries the slot bits is read from an example |
 | `otp yubiotp` | `otp yubiotp <slot> --reader` | done | public identity as `ModHex` (nibble order inferred); `--generate-private-id`, `--generate-key`; no serial-number identity, no upload |
-| `otp static` | | needs a specification | no served page says how a password or keyboard layout goes into the fields |
+| `otp static` | | needs a specification | the pages give the `US` scan codes, but not which fields hold them or which flags make the key type them (`docs/sources.md`) |
 | `otp chalresp` | `otp chalresp <slot> --reader` | done | hexadecimal secret or `--generate`, `--touch`; where the secret goes is inferred; no `--totp` input |
 | `otp hotp` | `otp hotp <slot> --reader` | done | hexadecimal secret (no Base32), 20 bytes at most, `--digits`, `--no-enter`; counter starts at zero (inferred), no `--counter`, token identifier or `--identifier` |
 | `otp calculate` | `otp calculate <slot> --reader` | done | a hexadecimal challenge, sent unpadded; the `APDU` is inferred; no `--totp`, `--digits` |

@@ -1,7 +1,8 @@
 //! `CTAPHID` framing: a request in one or more packets, and its answer.
 //!
 //! Source: `fido:ctap-2.3§11.2.4` (packets), `§11.2.9.1.3` (`CTAPHID_INIT`), `§11.2.9.1.6`
-//! (`CTAPHID_ERROR`) and `§11.2.9.1.7` (`CTAPHID_KEEPALIVE`). No I/O: the caller moves the packets.
+//! (`CTAPHID_ERROR`), `§11.2.9.1.7` (`CTAPHID_KEEPALIVE`) and `§11.2.9.1.1` (`CTAPHID_MSG`). No I/O: the
+//! caller moves the packets.
 
 use std::fmt;
 
@@ -22,6 +23,10 @@ pub const ERROR: u8 = FIRST_PACKET | 0x3f;
 pub const CBOR: u8 = FIRST_PACKET | 0x10;
 /// The capability flag of a `CTAPHID_INIT` answer that says `CTAPHID_CBOR` is implemented.
 pub const CAPABILITY_CBOR: u8 = 0x04;
+/// `CTAPHID_MSG`, with the first-packet bit: a `U2F` raw message (`§11.2.9.1.1`).
+pub const MSG: u8 = FIRST_PACKET | 0x03;
+/// The capability flag that says `CTAPHID_MSG` is **not** implemented (`§11.2.9.1.3`).
+pub const CAPABILITY_NMSG: u8 = 0x08;
 /// Where those flags are in a `CTAPHID_INIT` answer.
 pub const CAPABILITIES_AT: usize = 16;
 /// The `CTAP` command byte of `authenticatorReset` (`fido:ctap-2.3§6.6`), which **destroys every

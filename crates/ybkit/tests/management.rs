@@ -99,6 +99,18 @@ fn a_write_sends_only_what_was_set() {
 }
 
 #[test]
+fn the_nfc_applications_go_under_0e_after_the_other_settings() {
+    let request = WriteRequest {
+        enabled_nfc: Some([0x02, 0x1f]),
+        unlock: Some([0x5a; 16]),
+        ..WriteRequest::default()
+    };
+    let payload = request.payload().unwrap();
+    assert_eq!(payload[..3], [22, 0x0b, 16]);
+    assert_eq!(payload[19..], [0x0e, 2, 0x02, 0x1f]);
+}
+
+#[test]
 fn lock_codes_are_sent_but_never_shown() {
     let request = WriteRequest {
         unlock: Some([0x5a; 16]),
@@ -176,6 +188,7 @@ fn a_payload_with_both_lock_codes_is_allocated_once() {
         auto_eject_timeout: Some(1),
         challenge_response_timeout: Some(1),
         device_flags: Some(0),
+        enabled_nfc: Some([2, 0x3f]),
         set_lock: Some([2; 16]),
         unlock: Some([1; 16]),
     };

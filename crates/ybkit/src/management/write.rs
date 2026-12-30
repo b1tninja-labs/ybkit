@@ -2,7 +2,7 @@
 //!
 //! Building a payload sends nothing. A caller that writes must also choose a write instruction
 //! ([`CCID_WRITE_INS`](super::CCID_WRITE_INS) and its siblings); the read side never names one.
-//! Enabled `NFC` capabilities and reboot cannot be asked for, see [`WriteTag`].
+//! Reboot cannot be asked for, see [`WriteTag`].
 
 use std::fmt;
 
@@ -20,6 +20,8 @@ pub struct WriteRequest {
     pub challenge_response_timeout: Option<u8>,
     /// Device flag bits.
     pub device_flags: Option<u8>,
+    /// The complete set of applications to enable on `NFC`, as the two bytes sent.
+    pub enabled_nfc: Option<[u8; 2]>,
     /// A new configuration lock; all zero removes the lock.
     pub set_lock: Option<[u8; LOCK_LENGTH]>,
     /// The current lock, required when one is set.
@@ -37,6 +39,7 @@ impl fmt::Debug for WriteRequest {
                 &self.challenge_response_timeout,
             )
             .field("device_flags", &self.device_flags)
+            .field("enabled_nfc", &self.enabled_nfc)
             .field("set_lock", &redacted(&self.set_lock))
             .field("unlock", &redacted(&self.unlock))
             .finish()
@@ -50,7 +53,7 @@ impl WriteRequest {
     ///
     /// Only if an entry could not be encoded, which the field types rule out.
     pub fn payload(&self) -> Result<Vec<u8>, Error> {
-        // Room for every entry at once (at most 50 bytes and the total), so that growing leaves no
+        // Room for every entry at once (at most 54 bytes and the total), so that growing leaves no
         // copy of a lock code behind. Wiping the payload is the caller's to do.
         let mut entries = Vec::with_capacity(64);
         let mut add = |tag: WriteTag, value: &[u8]| tlv::push(&mut entries, tag.code(), &[value]);
@@ -68,6 +71,9 @@ impl WriteRequest {
         }
         if let Some(flags) = self.device_flags {
             add(WriteTag::DeviceFlags, &[flags])?;
+        }
+        if let Some(bits) = &self.enabled_nfc {
+            add(WriteTag::EnabledNfc, bits)?;
         }
         if let Some(lock) = &self.set_lock {
             add(WriteTag::SetLock, lock)?;

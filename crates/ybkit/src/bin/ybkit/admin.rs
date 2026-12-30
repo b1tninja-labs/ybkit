@@ -77,6 +77,8 @@ pub const USAGE: &str = "  ybkit readers
   ybkit oath access change          --reader <name>   (set or change the password; asks first)
   ybkit oath access change --clear  --reader <name>   (remove the password; asks first)
   ybkit fido access change-pin      --device <HID path or Windows instance id>
+  ybkit fido access change-pin --u2f [--no-current-pin]      --device <...>
+                                           (YubiKey 4 FIPS; 3 wrong tries BLOCK U2F)
   ybkit fido credentials list       --device <HID path or Windows instance id>
   ybkit fido credentials delete <credential id>              --device <...>   (erases it)
   ybkit fido access verify-pin                               --device <...>
@@ -262,6 +264,17 @@ fn fido_line(words: &[&str], host: &mut impl Host) -> Result<String, String> {
         ["access", "change-pin", "--device", name] if !name.is_empty() => {
             fido::change_pin(&device::path(name), name, host)
         }
+        ["access", "change-pin", "--u2f", "--device", name] if !name.is_empty() => {
+            fido::u2f::change_pin(false, &device::path(name), name, host)
+        }
+        [
+            "access",
+            "change-pin",
+            "--u2f",
+            "--no-current-pin",
+            "--device",
+            name,
+        ] if !name.is_empty() => fido::u2f::change_pin(true, &device::path(name), name, host),
         ["access", "verify-pin", "--device", name] if !name.is_empty() => {
             fido::verify_pin(&device::path(name), host)
         }

@@ -1,5 +1,6 @@
-//! `config usb` and `config set-lock-code`: the device configuration, written over `CTAPHID`
-//! (`yubico:config-reference§Writing Information`). `config reset` is apart: it goes over `CCID`.
+//! `config usb`, `config nfc` and `config set-lock-code`: the device configuration, written over
+//! `CTAPHID` (`yubico:config-reference§Writing Information`). `config reset` is apart: it goes over
+//! `CCID`.
 //!
 //! One write is sent, once, between two reads of the device information: the first to refuse what
 //! must not be sent, the second to see whether the key took it. Reboot is never asked for, since
@@ -42,21 +43,26 @@ const USAGE: &str = "usage:
   ybkit config usb --device <HID path or Windows instance id> [--enable <app>]... [--disable <app>]...
                    [--enable-all] [--autoeject-timeout <seconds>] [--chalresp-timeout <seconds>]
                    [--touch-eject|--no-touch-eject] [--remote-wakeup|--no-remote-wakeup] [--lock-code]
+  ybkit config nfc --device <...> [--enable <app>]... [--disable <app>]... [--enable-all]
+                   [--disable-all] [--lock-code]
   ybkit config set-lock-code --device <...> [--lock-code] [--clear]
 Applications: otp u2f openpgp piv oath fido2.
 --lock-code asks for the current lock code (twice to change it; that change cannot be verified). Lock codes are 32 hexadecimal digits on standard input.";
 
-const NFC: &str = "config nfc is not supported: the served Yubico pages give two different tags for \
-                   writing the NFC applications, so ybkit writes neither. `info` shows what is \
-                   enabled; nothing was sent";
-
-/// What the command line asks of `config usb`.
+/// What the command line asks of `config usb` or `config nfc`.
 #[derive(Default)]
-struct Usb<'a> {
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is one switch of the command line"
+)]
+struct Apps<'a> {
+    /// `config nfc`: the applications on `NFC`, and none of the settings that are not per interface.
+    nfc: bool,
     device: Option<&'a str>,
     enable: u16,
     disable: u16,
     enable_all: bool,
+    disable_all: bool,
     auto_eject: Option<u16>,
     chalresp: Option<u8>,
     touch_eject: Option<bool>,
@@ -141,9 +147,9 @@ pub fn reset(reader: &str, host: &mut impl Host) -> Result<String, String> {
 /// Carry out `config ...`; `args` is what follows that word.
 pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
     match args {
-        ["usb", rest @ ..] => usb(&parse_usb(rest)?, host),
+        ["usb", rest @ ..] => applications(&parse(rest, false)?, host),
+        ["nfc", rest @ ..] => applications(&parse(rest, true)?, host),
         ["set-lock-code", rest @ ..] => set_lock_code(rest, host),
-        ["nfc", ..] => Err(NFC.to_owned()),
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -164,9 +170,12 @@ fn once<T>(field: &mut Option<T>, value: T) -> Result<(), String> {
     }
 }
 
-fn parse_usb<'a>(args: &[&'a str]) -> Result<Usb<'a>, String> {
+fn parse<'a>(args: &[&'a str], nfc: bool) -> Result<Apps<'a>, String> {
     let usage = || USAGE.to_owned();
-    let mut usb = Usb::default();
+    let mut usb = Apps {
+        nfc,
+        ..Apps::default()
+    };
     let mut words = args.iter();
     while let Some(&word) = words.next() {
         match word {
@@ -174,18 +183,19 @@ fn parse_usb<'a>(args: &[&'a str]) -> Result<Usb<'a>, String> {
             "--enable" => usb.enable |= application(words.next())?,
             "--disable" => usb.disable |= application(words.next())?,
             "--enable-all" => usb.enable_all = true,
-            "--autoeject-timeout" => {
+            "--disable-all" if nfc => usb.disable_all = true,
+            "--autoeject-timeout" if !nfc => {
                 let seconds = words.next().and_then(|word| word.parse().ok());
                 once(&mut usb.auto_eject, seconds.ok_or_else(usage)?)?;
             }
-            "--chalresp-timeout" => {
+            "--chalresp-timeout" if !nfc => {
                 let seconds = words.next().and_then(|word| word.parse().ok());
                 once(&mut usb.chalresp, seconds.ok_or_else(usage)?)?;
             }
-            "--touch-eject" => once(&mut usb.touch_eject, true)?,
-            "--no-touch-eject" => once(&mut usb.touch_eject, false)?,
-            "--remote-wakeup" => once(&mut usb.remote_wakeup, true)?,
-            "--no-remote-wakeup" => once(&mut usb.remote_wakeup, false)?,
+            "--touch-eject" if !nfc => once(&mut usb.touch_eject, true)?,
+            "--no-touch-eject" if !nfc => once(&mut usb.touch_eject, false)?,
+            "--remote-wakeup" if !nfc => once(&mut usb.remote_wakeup, true)?,
+            "--no-remote-wakeup" if !nfc => once(&mut usb.remote_wakeup, false)?,
             "--lock-code" => usb.lock_code = true,
             _ => return Err(usage()),
         }
@@ -193,12 +203,16 @@ fn parse_usb<'a>(args: &[&'a str]) -> Result<Usb<'a>, String> {
     if usb.device.is_none_or(str::is_empty) {
         return Err(usage());
     }
-    if usb.enable & usb.disable != 0 || (usb.enable_all && usb.disable != 0) {
+    if usb.enable & usb.disable != 0
+        || (usb.enable_all && (usb.disable != 0 || usb.disable_all))
+        || (usb.disable_all && usb.enable != 0)
+    {
         return Err("an application is both enabled and disabled; nothing was sent".to_owned());
     }
     let nothing = usb.enable == 0
         && usb.disable == 0
         && !usb.enable_all
+        && !usb.disable_all
         && usb.auto_eject.is_none()
         && usb.chalresp.is_none()
         && usb.touch_eject.is_none()
@@ -240,9 +254,20 @@ fn lock_code(typed: &str) -> Result<Lock, String> {
     Ok(code)
 }
 
-fn usb(asked: &Usb<'_>, host: &mut impl Host) -> Result<String, String> {
+/// The bits of every application a command line can name.
+fn settable() -> u16 {
+    NAMES.iter().fold(0, |bits, (_, c)| bits | c.bit())
+}
+
+fn applications(asked: &Apps<'_>, host: &mut impl Host) -> Result<String, String> {
     let name = asked.device.ok_or_else(|| USAGE.to_owned())?;
-    let (word, loss) = if asked.disable == 0 {
+    let interface = if asked.nfc { "NFC" } else { "USB" };
+    let disabled = if asked.disable_all {
+        settable()
+    } else {
+        asked.disable
+    };
+    let (word, loss) = if disabled == 0 {
         (
             "WRITE-CONFIG",
             format!("This overwrites configuration settings on: {name}"),
@@ -251,10 +276,10 @@ fn usb(asked: &Usb<'_>, host: &mut impl Host) -> Result<String, String> {
         (
             "DISABLE-APPLICATIONS",
             format!(
-                "WARNING: this disables {} over USB on: {name}\nWhatever signs in or gets codes \
-                 through them stops working until they are enabled again.{}",
-                listed(asked.disable),
-                if asked.disable & Capability::Otp.bit() == 0 {
+                "WARNING: this disables {} over {interface} on: {name}\nWhatever signs in or gets \
+                 codes through them stops working until they are enabled again.{}",
+                listed(disabled),
+                if asked.nfc || disabled & Capability::Otp.bit() == 0 {
                     ""
                 } else {
                     "\nWithout otp, `ybkit info --reader` cannot read this key."
@@ -269,13 +294,13 @@ fn usb(asked: &Usb<'_>, host: &mut impl Host) -> Result<String, String> {
         None
     };
     session(name, host, move |before| {
-        plan_usb(asked, before, unlock.as_ref())
+        plan(asked, before, unlock.as_ref())
     })
 }
 
 /// The settings to send and what the key should report afterwards.
-fn plan_usb(
-    asked: &Usb<'_>,
+fn plan(
+    asked: &Apps<'_>,
     before: &DeviceInfo,
     unlock: Option<&Lock>,
 ) -> Result<(WriteRequest, DeviceInfo), String> {
@@ -292,15 +317,23 @@ fn plan_usb(
     if let Some(seconds) = asked.chalresp {
         after.challenge_response_timeout = Some(seconds);
     }
-    if asked.enable != 0 || asked.disable != 0 || asked.enable_all {
-        let (Some(CapabilityBytes::Two(supported)), Some(CapabilityBytes::Two(enabled))) =
-            (before.supported_usb, before.enabled_usb)
-        else {
-            return Err(
-                "the key does not report its USB applications in two bytes; nothing was \
-                        written"
-                    .to_owned(),
-            );
+    if asked.enable != 0 || asked.disable != 0 || asked.enable_all || asked.disable_all {
+        let interface = if asked.nfc { "NFC" } else { "USB" };
+        let fields = if asked.nfc {
+            before.supported_nfc.zip(before.enabled_nfc)
+        } else {
+            match (before.supported_usb, before.enabled_usb) {
+                (Some(CapabilityBytes::Two(supported)), Some(CapabilityBytes::Two(enabled))) => {
+                    Some((supported, enabled))
+                }
+                _ => None,
+            }
+        };
+        let Some((supported, enabled)) = fields else {
+            return Err(format!(
+                "the key does not report its {interface} applications in two bytes; nothing was \
+                 written"
+            ));
         };
         // Two bytes are read high byte first, as `report` does.
         let supported = u16::from_be_bytes(supported);
@@ -308,18 +341,20 @@ fn plan_usb(
         let missing = (asked.enable | asked.disable) & !supported;
         if missing != 0 {
             return Err(format!(
-                "the key does not support {} over USB; nothing was written",
+                "the key does not support {} over {interface}; nothing was written",
                 listed(missing)
             ));
         }
         let all = if asked.enable_all {
-            NAMES.iter().fold(0, |bits, (_, c)| bits | c.bit()) & supported
+            settable() & supported
         } else {
             0
         };
+        let none = if asked.disable_all { settable() } else { 0 };
         // Bits no option names are sent back as they were read.
-        let new = (enabled | asked.enable | all) & !asked.disable;
-        if new & FIDO == 0 {
+        let new = (enabled | asked.enable | all) & !(asked.disable | none);
+        // `ybkit` writes over `USB` only, so whatever is set for `NFC` can be undone.
+        if !asked.nfc && new & FIDO == 0 {
             return Err(
                 "refused: this leaves neither u2f nor fido2 enabled over USB, and ybkit writes \
                  configuration only through them, so it could not be undone here; nothing was \
@@ -327,7 +362,10 @@ fn plan_usb(
                     .to_owned(),
             );
         }
-        if new != enabled {
+        if new != enabled && asked.nfc {
+            request.enabled_nfc = Some(new.to_be_bytes());
+            after.enabled_nfc = Some(new.to_be_bytes());
+        } else if new != enabled {
             request.enabled_usb = Some(new.to_be_bytes());
             after.enabled_usb = Some(CapabilityBytes::Two(new.to_be_bytes()));
         }
@@ -350,6 +388,7 @@ fn plan_usb(
         after.device_flags = Some(flags);
     }
     let unchanged = request.enabled_usb.is_none()
+        && request.enabled_nfc.is_none()
         && request.auto_eject_timeout.is_none()
         && request.challenge_response_timeout.is_none()
         && request.device_flags.is_none();
@@ -469,6 +508,7 @@ fn session(
     let after = read(&mut transport, channel)
         .map_err(|error| format!("the change was sent, but reading it back failed: {error}"))?;
     let took = after.enabled_usb == expected.enabled_usb
+        && after.enabled_nfc == expected.enabled_nfc
         && after.auto_eject_timeout == expected.auto_eject_timeout
         && after.challenge_response_timeout == expected.challenge_response_timeout
         && after.device_flags == expected.device_flags

@@ -168,6 +168,7 @@ fn management_tables() {
             DeviceFlags = 0x08,
             SetLock = 0x0a,
             Unlock = 0x0b,
+            EnabledNfc = 0x0e,
         ]
     );
     assert_codes!(management::DeviceFlag, [Eject = 0x80, RemoteWakeup = 0x40]);
@@ -182,9 +183,12 @@ fn management_tables() {
 }
 
 #[test]
-fn the_disputed_write_tag_is_not_offered() {
+fn the_tag_given_to_both_nfc_and_reboot_is_not_offered() {
     assert_eq!(management::WriteTag::from_code(0x0c), None);
-    assert_eq!(management::WriteTag::from_code(0x0e), None);
+    assert_eq!(
+        management::WriteTag::from_code(0x0e),
+        Some(management::WriteTag::EnabledNfc)
+    );
 }
 
 #[test]

@@ -61,8 +61,9 @@ codes! {
 codes! {
     /// Tags a configuration write may carry (`config-reference§Writing Information`).
     ///
-    /// Enabled `NFC` capabilities and reboot are absent on purpose: the guide gives both `0x0c`,
-    /// while its reading section and the `SDK` manual give `0x0e` for `NFC`. See `docs/sources.md`.
+    /// Reboot is absent on purpose. The guide gives `0x0c` both to it and to enabled `NFC`
+    /// capabilities; for `NFC` the `0x0e` of `yubico:set-device-info` is taken, which is an inference
+    /// between sources that disagree (`docs/sources.md`).
     WriteTag {
         /// Applications to enable on `USB`.
         EnabledUsb = 0x03,
@@ -76,6 +77,8 @@ codes! {
         SetLock = 0x0a,
         /// The current configuration lock.
         Unlock = 0x0b,
+        /// Applications to enable on `NFC`.
+        EnabledNfc = 0x0e,
     }
 }
 

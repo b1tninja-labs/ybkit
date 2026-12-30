@@ -339,8 +339,8 @@ Looked at and left open:
 
 - **Management tags disagree.** `config-reference§Writing Information` gives `0x0c` as the tag for Enabled NFC
   Capabilities, and also as the tag for Reset. `config-reference§Reading Information` and
-  `set-device-info§Full command APDU info` use `0x0e` for enabled NFC capabilities. Do not write either from this until
-  a third source (Yubico's SDK source; `ykdef` predates these tags) settles it: it is a configuration write.
+  `set-device-info§Full command APDU info` use `0x0e` for enabled NFC capabilities. `0x0e` is now written, by inference:
+  see "NFC applications, the U2F PIN and static passwords".
 - **OTP configuration.** `otp-configure-slot§Data: Configuration structure` omits `fixedSize`, so its fields total one
   byte less than the length the same page sends. `ykdef`'s `config_st` has the field: build from `ykdef`. The CRC
   algorithm, the byte order of multibyte fields and the HID feature-report framing are not given by anything read.
@@ -537,9 +537,9 @@ Choices and inferences:
   from one lock code to another cannot be checked.
 - **Capability bytes** are written high byte first, as the example dumps read. Bits no option names are sent back as
   read, including `0x0004`, which is "not settable".
-- **No reboot.** Its tag, `0x0c`, is the one also given to enabled NFC. When a change takes effect without it is not
-  given, so the person is told to replug.
-- **NFC applications are not written** (`0x0c` in `config-reference`, `0e` in the `set-device-info` layout).
+- **No reboot.** Its tag, `0x0c`, is the one `config-reference` also gives to enabled NFC. When a change takes effect
+  without it is not given, so the person is told to replug.
+- **NFC applications** were added later; see "NFC applications, the U2F PIN and static passwords".
 - **OATH versions.** The firmware versions the pages name for touch (4.2.4), SHA-512 (4.3.1) and rename (5.3.0) are
   compared with the version `SELECT` answers; that they are the same number is an inference.
 - **Rename** is not in `ykoath`; the manual's example is inconsistent in its lengths, so the layout is from its table.
@@ -576,7 +576,7 @@ Inferred, stated by no page read:
 Choices: every write sets `EXTFLAG_SERIAL_API_VISIBLE` alone among the extended flags; `CFGFLAG_HMAC_LT64` is set unless
 `--full-challenge`; `CR` is appended unless `--no-enter`.
 
-Not built here: `static` (no page maps a password or a keyboard layout to the fields) and `HID` reports. The rest is in
+Not built here: `static` (see "NFC applications, the U2F PIN and static passwords") and `HID` reports. The rest is in
 "Slot, OATH URI and OpenPGP retry commands" below. Nothing here was run against a key.
 
 ## Slot, OATH URI and OpenPGP retry commands
@@ -627,9 +627,7 @@ Left out, because a wrong byte could lock someone out:
   neither the application nor the `CTAPHID` command that carries it, and `40` is also the `Echo` inner command. `ykdef`
   gives slot `11` and `device_config_st`, but no page shows that `APDU`. The page numbers the eject bytes wrongly and
   the two differ on the unit of the eject time.
-- **`fido access change-pin --u2f`** (YubiKey 4 FIPS). `u2f-commands` wraps the command of `u2f-set-pin` in a short
-  `00 03 00 00 len`, and `fido:u2f-hid-protocol-1.2§2` requires extended length over `HID`; the page's own echo example
-  has a wrong length. Three wrong tries block the application, and a reset ends FIPS mode for good.
+- **`fido access change-pin --u2f`** was left out here and built later, below.
 
 ## OpenPGP writes, certificates and attestation from the command line
 
@@ -738,6 +736,44 @@ Choices and inferences:
 - **Nothing here was run against a key,** and no fingerprint key has been tried. Every test uses a fake card or `HID`
   device; the `pinUvAuthParam`s they expect were computed with Python's `hmac`.
 
+## NFC applications, the U2F PIN and static passwords
+
+Read 2026-12-29, through `primarysource` at its `origin/main` (`d6ac902`). Nothing was run against a key.
+
+| Source | Used for |
+|---|---|
+| `yubico:set-device-info` (`0b971806ef12`), `u2f-commands` (`9bb727c5df9a`), `config-reference` (`e4775437c704`) | the `NFC` write tag |
+| `yubico:u2f-set-pin` (`646517c73700`), `u2f-fips-mode` (`ab8b709d33a3`) | `00 44 00 00`, the data, the status words, three tries, what a reset ends |
+| `fido:u2f-hid-protocol-1.2` (`9c025adb96f6`) §2, §4.1.1; `fido:u2f-raw-message-formats-1.2` (`6ae291e173c1`) §3, §6.2 | extended length over `HID`; vendor instructions `40` to `bf` |
+| `fido:ctap-2.3` (`3bdbce1ba4ec`) §11.2.9.1.1, §11.2.9.1.3 | `CTAPHID_MSG` `03`; `CAPABILITY_NMSG` `08` |
+| `yubico:otp-static-password` (`a47bf4469c62`), `otp-scan-code-map` (`7725fac1fcdd`), `otp-configure-slot`, `ykdef` | `static`, not built |
+
+Inferred:
+
+- **`NFC` is written under `0x0e`.** `config-reference§Writing Information` says `0x0c`, and gives `0x0c` to reboot in
+  the same section, so one of its two is wrong. `set-device-info`, a page for a write, lays out `0e 02`, and the table
+  it refers to names `0E` enabled `NFC`. The value is two bytes of the same bits as `USB`. The key is read again after
+  the write, so a key that does not take the tag is reported, not called done. Applications are reached over `USB`
+  afterwards whatever `NFC` holds.
+- **The `U2F` set-`PIN` command goes as the data of `CTAPHID_MSG`, in extended length.** `u2f-commands` shows a wrapper
+  `00 03 00 00 len inner`. It is read as the `SDK`'s way of naming the `HID` command `03`, as `set-device-info`'s
+  `00 C3` names the command `C3` of `config-reference`; `len` is then not on the wire, so the wrong length of the
+  page's echo example changes nothing. The inner command's encoding follows `FIDO`, which requires extended length for
+  every raw message over `HID`, not the short form of Yubico's inner-command examples. `Le` is left out, since no
+  response data is expected. A key that reads it otherwise would refuse the message; it has not been tried.
+- **Two command lines, not a question to the key.** Whether a `PIN` is set is answered by `u2f-commands`' "Verify FIPS
+  mode", whose `APDU` page is not served. So the current `PIN` is asked for unless `--no-current-pin` is given.
+
+Choices: a `U2F` `PIN` is printable `ASCII` here (the page allows any bytes); 6 to 32 characters; `SET-U2F-PIN` or
+`CHANGE-U2F-PIN` is asked first; the message is sent once. No check of the model is made: the page says other keys
+answer `6D00`.
+
+**`otp static` is not built.** `otp-static-password` says a password is stored as `HID` usage `ID`s, at most 38 of them,
+and `otp-scan-code-map` gives the codes of the `US` characters it lists (`0x80` for shift). Neither it, `ykdef` nor
+`otp-configure-slot` says which of `fixed`, `uid` and `key` hold them, what `fixedSize` is then, or which ticket and
+configuration flags make the key type those bytes as they are and not as `ModHex` of a ticket. That 16, 6 and 16 add up
+to 38 is suggestive only. A wrong guess overwrites the slot and types something other than the password.
+
 ## Reading log
 
 | Date | What | Result |
@@ -758,6 +794,7 @@ Choices and inferences:
 | 2026-12-29 | the sections of "OpenPGP writes, certificates and attestation from the command line" | reset code, signature policy, touch, attestation and certificate subcommands built over fake devices; OpenPGP `set-retries` not served |
 | 2026-12-29 | the sections of "PIV management from the command line" | `PIV` management, key, certificate and object subcommands built over fake devices |
 | 2026-12-29 | the sections of "FIDO writes, the Bio reset and named OATH codes" | `FIDO` settings, credential deletion, fingerprints, `config reset` and named `OATH` codes built over fake devices |
+| 2026-12-29 | `u2f-set-pin`, `u2f-fips-mode`, `otp-static-password`, `otp-scan-code-map` and the `FIDO` sections of "NFC applications, the U2F PIN and static passwords" | `config nfc` and the `U2F` `PIN` built, both with inferences; `static` left out |
 
 ## Checks on what is stored and typed
 
