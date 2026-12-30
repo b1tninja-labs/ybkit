@@ -32,10 +32,10 @@ both pinned by revision.
 - **Touch a real device unless the caller names it.** Enumeration sends no command that could consume a PIN or PUK
   retry. Changing a management key, resetting an applet, writing a slot or changing a PIN are separate calls that a
   caller must ask for by name.
-- **Change a PIN or erase an application from the command line except as asked.** `ybkit` sends a reset, a
-  PIN change or a command that can consume a retry only from a subcommand written for it, to a reader or device
-  named on that command line, with a typed confirmation word for anything that erases keys or credentials
-  (owner, 2026-12-29). It never blocks a PIN or PUK to make a reset possible, never retries a failed step, and
+- **Change anything on a device except as asked.** `ybkit` sends a reset, a PIN change, a command that can consume
+  a retry, or a write of a key, certificate, data object, credential, slot, management key or setting only from a
+  subcommand written for it, to a reader or device named on that command line, with a typed confirmation word for
+  anything that erases or overwrites something or can lock the user out (owner, 2026-12-29). It never blocks a PIN or PUK to make a reset possible, never retries a failed step, and
   never takes a PIN as an argument.
 - **Return, log or persist secret material** (OATH secrets, slot keys, management keys, PINs).
 - **Claim a byte layout, command code, applet identifier, tag or status word from memory.** Each is read from Yubico's
