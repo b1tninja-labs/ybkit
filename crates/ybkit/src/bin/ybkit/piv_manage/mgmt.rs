@@ -8,9 +8,10 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::card::{
     Key, algorithm_name, ask_management_key, ask_pin, authenticate, change, hex_key, key_length,
-    management_algorithm, open, require, unlock, verify_pin,
+    management_key, open, parts, refused, require, send, unlock, verify_pin,
 };
 use crate::admin::{Host, ask_new, confirm};
+use crate::pcsc::Transmit;
 use crate::report::hex;
 
 /// `AES` management keys (`yubico:piv-commands`, "Set management key").
@@ -63,7 +64,8 @@ fn generate_key(algorithm: ManagementKeyAlgorithm, host: &mut impl Host) -> Resu
     host.random(&mut key)?;
     let text = Zeroizing::new(hex(&key));
     host.say(&format!(
-        "new {} management key. KEEP IT; it is in force only if this command says so:\n{}",
+        "new {} management key. KEEP IT, and the current one, until this command says which is in \
+         force:\n{}",
         algorithm_name(algorithm),
         text.as_str()
     ));
@@ -81,12 +83,17 @@ pub fn change_key(
     if generate && wanted.is_none() {
         return Err("--generate needs --algorithm tdes|aes128|aes192|aes256".to_owned());
     }
+    let untouched = if touch {
+        ""
+    } else {
+        "\nWithout --touch the new key needs no touch, whatever the current one needs"
+    };
     confirm(
         host,
         "CHANGE-MANAGEMENT-KEY",
         &format!(
             "This replaces the PIV management key on: {reader}\nIf the new key is lost, only a PIV \
-             reset, which erases every key, brings management back"
+             reset, which erases every key, brings management back{untouched}"
         ),
     )?;
     let current = ask_management_key(host)?;
@@ -107,30 +114,85 @@ pub fn change_key(
         host.say("afterwards, using the management key needs a touch");
     }
     host.say("if the current key needs a touch, touch it when the card asks");
+    let change = Change {
+        wanted,
+        touch,
+        current,
+        new,
+    };
+    let mut drops_touch = false;
+    let done = host.with_card(reader, &mut |card| {
+        change.send(card, false, &mut drops_touch)
+    })?;
+    if !drops_touch {
+        return Ok(done);
+    }
+    // Nothing but reads was sent. The card is let go of while the person is asked.
+    confirm(
+        host,
+        "DROP-TOUCH",
+        "The current management key needs a touch. The new one will NOT: any program with the key \
+         can then use it unnoticed. Give --touch to keep the requirement",
+    )?;
     host.with_card(reader, &mut |card| {
+        change.send(card, true, &mut drops_touch)
+    })
+}
+
+/// What `change_key` sends.
+struct Change {
+    wanted: Option<ManagementKeyAlgorithm>,
+    touch: bool,
+    current: Key,
+    new: Key,
+}
+
+impl Change {
+    /// Unless dropping the touch was `agreed` to, a key that needs a touch is not replaced by one that
+    /// does not: `drops_touch` is set and nothing is changed.
+    fn send(
+        &self,
+        card: &mut dyn Transmit,
+        agreed: bool,
+        drops_touch: &mut bool,
+    ) -> Result<String, String> {
         let version = open(card)?;
-        let old_algorithm = management_algorithm(card, version)?;
-        let algorithm = wanted.unwrap_or(old_algorithm);
+        let (old_algorithm, old_touch) = management_key(card, version)?;
+        if old_touch == Some(true) && !self.touch && !agreed {
+            *drops_touch = true;
+            return Ok(String::new());
+        }
+        let algorithm = self.wanted.unwrap_or(old_algorithm);
         if algorithm != ManagementKeyAlgorithm::TripleDes {
             require(version, AES_SINCE, "an AES management key")?;
         }
-        if touch {
+        if self.touch {
             require(version, TOUCH_SINCE, "a touch requirement")?;
         }
-        if new.len() != key_length(algorithm) {
+        if self.new.len() != key_length(algorithm) {
             return Err(format!(
                 "a {} key is {} bytes; nothing was changed",
                 algorithm_name(algorithm),
                 key_length(algorithm)
             ));
         }
-        authenticate(card, old_algorithm, &current)?;
-        let mut request = set_key(algorithm, &new, touch)?;
-        let written = change(card, &request, "set management key");
+        authenticate(card, old_algorithm, &self.current)?;
+        let mut request = set_key(algorithm, &self.new, self.touch)?;
+        let framed = parts(&request, false);
         request.data.zeroize();
-        written?;
+        let what = "set management key";
+        match send(card, &framed?, what) {
+            Ok((_, 0x9000)) => {}
+            Ok((_, status)) => return Err(refused(what, status)),
+            Err(error) => {
+                return Err(format!(
+                    "{error}. The new key may be in force. Keep both the old and the new key until \
+                     one of them authenticates"
+                ));
+            }
+        }
         // Shows that the card holds the key that was meant.
-        unlock(card, version, &new).map_err(|error| {
+        unlock(card, version, &self.new).map_err(|error| {
             format!(
                 "the card took the command, but the new key did not authenticate afterwards: \
                  {error}. Keep both the old and the new key"
@@ -140,7 +202,7 @@ pub fn change_key(
             "the PIV management key is changed ({}), and the new one authenticates",
             algorithm_name(algorithm)
         ))
-    })
+    }
 }
 
 pub fn set_retries(

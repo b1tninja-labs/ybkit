@@ -8,7 +8,7 @@ use des::TdesEde3;
 use ybkit::Command;
 use ybkit::piv::auth::{self, ManagementKeyAlgorithm};
 use ybkit::piv::response::{Metadata, parse_metadata, parse_version};
-use ybkit::piv::{self, PIN_FIELD_LENGTH, command};
+use ybkit::piv::{self, PIN_FIELD_LENGTH, TouchPolicy, command};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::admin::{Host, apdu, ask, exchange, select};
@@ -232,23 +232,28 @@ pub fn metadata(card: &mut dyn Transmit, reference: u8) -> Result<Result<Metadat
         .map_err(|error| format!("GET METADATA: {error}"))
 }
 
-/// The algorithm of the management key. Before 5.3 there is no `GET METADATA`, and no `AES`
-/// either (5.4.2), so it is `Triple-DES`.
-pub fn management_algorithm(
+/// The algorithm of the management key, and whether using it needs a touch. Before 5.3 there is
+/// no `GET METADATA`, and no `AES` either (5.4.2), so it is `Triple-DES` and the touch requirement
+/// is not known. The metadata of `9B` holds the policy (`yubico:piv-commands`, Table 2).
+pub fn management_key(
     card: &mut dyn Transmit,
     version: [u8; 3],
-) -> Result<ManagementKeyAlgorithm, String> {
+) -> Result<(ManagementKeyAlgorithm, Option<bool>), String> {
     if version < METADATA_SINCE {
-        return Ok(ManagementKeyAlgorithm::TripleDes);
+        return Ok((ManagementKeyAlgorithm::TripleDes, None));
     }
     let found = metadata(card, piv::SLOT_MANAGEMENT_KEY)?.map_err(|status| {
         format!(
             "GET METADATA of the management key: the card answered {status:04X}; no key was used"
         )
     })?;
+    let touch = found
+        .policy
+        .map(|(_, touch)| matches!(touch, TouchPolicy::Always | TouchPolicy::Cached));
     found
         .algorithm
         .and_then(|algorithm| ManagementKeyAlgorithm::from_code(algorithm.code()))
+        .map(|algorithm| (algorithm, touch))
         .ok_or_else(|| "the card names no management key algorithm known here".to_owned())
 }
 
@@ -292,7 +297,7 @@ pub fn authenticate(
 
 /// Read the algorithm the card's management key has, then authenticate with `key`.
 pub fn unlock(card: &mut dyn Transmit, version: [u8; 3], key: &[u8]) -> Result<(), String> {
-    let algorithm = management_algorithm(card, version)?;
+    let (algorithm, _) = management_key(card, version)?;
     authenticate(card, algorithm, key)
 }
 

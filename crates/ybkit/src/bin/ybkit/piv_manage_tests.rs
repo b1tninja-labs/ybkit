@@ -243,6 +243,67 @@ fn changing_a_triple_des_key_authenticates_sets_and_authenticates_again() {
     assert!(!text.contains("1111") && !fake.said.join(" ").contains("1111"));
 }
 
+const NEW_TDES: &str = "111111111111111122222222222222223333333333333333";
+
+/// `GET METADATA` of a `Triple-DES` management key that needs a touch (touch policy `02`).
+fn touch_key(script: Script) -> Script {
+    script.step(h("00 f7 00 9b"), ok(&h("01 01 03 02 02 00 02 05 01 00")))
+}
+
+#[test]
+fn a_lost_reply_to_set_management_key_says_to_keep_both_keys() {
+    let set = cat(&[&h("00 ff ff ff 1b 03 9b 18"), &h(NEW_TDES)]);
+    let script = Script::unlocked().step(set.clone(), Vec::new());
+    for last in [None, Some(Vec::new())] {
+        let mut fake = Fake::default();
+        let words = "piv access change-management-key";
+        let typed = ["CHANGE-MANAGEMENT-KEY", TDES_KEY, NEW_TDES, NEW_TDES];
+        let mut script = script.clone();
+        // No answer at all, or one without a status word.
+        match last {
+            None => drop(script.0.pop()),
+            Some(answer) => script.0.last_mut().unwrap().1 = answer,
+        }
+        let error = go(words, &typed, &script, &mut fake).unwrap_err();
+        assert_eq!(fake.sent.last(), Some(&set));
+        assert!(error.contains("may be in force"), "{error}");
+        assert!(error.contains("Keep both"), "{error}");
+    }
+}
+
+#[test]
+fn a_touch_requirement_is_not_dropped_without_a_second_word() {
+    let line = "piv access change-management-key";
+    let look = touch_key(Script::open([5, 7, 4]));
+    let mut fake = Fake::default();
+    let typed = ["CHANGE-MANAGEMENT-KEY", TDES_KEY, NEW_TDES, NEW_TDES, "yes"];
+    let error = exact(line, &typed, &look, &mut fake).unwrap_err();
+    assert!(error.contains("not confirmed"), "{error}");
+    assert!(fake.said.iter().any(|said| said.contains("needs a touch")));
+
+    let response = encrypt_block(Management::TripleDes, &h(NEW_TDES), &h(TDES_PLAIN)).unwrap();
+    let response = crate::report::hex(&response);
+    let script = touch_key(Script::open([5, 7, 4]))
+        .step(h("00 a4 04 00 09 a00000030800001000 00"), OK.to_vec())
+        .step(h("00 fd 00 00"), ok(&[5, 7, 4]));
+    let script = touch_key(script)
+        .authenticate(3, TDES_PLAIN, TDES_OUT)
+        .step(
+            cat(&[&h("00 ff ff ff 1b 03 9b 18"), &h(NEW_TDES)]),
+            OK.to_vec(),
+        )
+        .management(3)
+        .authenticate(3, TDES_PLAIN, &response);
+    let typed = [
+        "CHANGE-MANAGEMENT-KEY",
+        TDES_KEY,
+        NEW_TDES,
+        NEW_TDES,
+        "DROP-TOUCH",
+    ];
+    exact(line, &typed, &script, &mut Fake::default()).unwrap();
+}
+
 #[test]
 fn a_generated_aes_key_is_shown_and_touch_sets_fe() {
     let script = Script::open([5, 7, 4])
