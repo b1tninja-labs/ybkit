@@ -1,16 +1,26 @@
-//! The commands that change `PIN`s or erase applications. Each sends one thing it was written for.
+//! The command lines that work through [`Host`]. The reads (`info`, `list`, `code`) send no `PIN` and
+//! change nothing. Each command that changes a `PIN` or erases an application sends one thing it was
+//! written for.
 //!
-//! The order is always: read the command line, ask for the confirmation word, ask for the `PIN`s
+//! For those the order is always: read the command line, ask for the confirmation word, ask for the `PIN`s
 //! and check them, and only then open the reader or device named. A failed step is reported and
 //! never tried again.
 
 use std::io::{Read, Write};
 
 use crate::pcsc::Transmit;
-use crate::{device, fido, openpgp, piv};
+use crate::{device, fido, info, openpgp, piv};
 
 /// The lines of the usage text for these commands.
 pub const USAGE: &str = "  ybkit readers
+  ybkit info                --reader <name>
+  ybkit openpgp info        --reader <name>
+  ybkit piv info            --reader <name>
+  ybkit oath info           --reader <name>
+  ybkit oath accounts list  --reader <name>
+  ybkit oath accounts code  --reader <name>        (TOTP only, none that needs a touch)
+  ybkit otp info            --reader <name>
+  ybkit fido info           --device <HID path or Windows instance id>
   ybkit openpgp change-pin       --reader <name>
   ybkit openpgp change-admin-pin --reader <name>
   ybkit openpgp unblock-pin      --reader <name>   (with the admin PIN)
@@ -42,7 +52,9 @@ pub trait Host {
         reader: &str,
         session: &mut dyn FnMut(&mut dyn Transmit) -> Result<String, String>,
     ) -> Result<String, String>;
-    /// Open the `HID` device at `path` for an exchange that waits for a touch.
+    /// Seconds since 1970, for a time-based code.
+    fn now(&self) -> u64;
+    /// Open the `HID` device at `path` for an exchange that may wait for a touch.
     fn open_hid(&mut self, path: &str) -> Result<Self::Hid, String>;
 }
 
@@ -58,6 +70,22 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
             } else {
                 readers.join("\n")
             })
+        }
+        ["info", "--reader", reader] if !reader.is_empty() => info::device(reader, host),
+        ["openpgp", "info", "--reader", reader] if !reader.is_empty() => {
+            openpgp::info(reader, host)
+        }
+        ["piv", "info", "--reader", reader] if !reader.is_empty() => info::piv(reader, host),
+        ["oath", "info", "--reader", reader] if !reader.is_empty() => info::oath(reader, host),
+        ["oath", "accounts", "list", "--reader", reader] if !reader.is_empty() => {
+            info::oath_list(reader, host)
+        }
+        ["oath", "accounts", "code", "--reader", reader] if !reader.is_empty() => {
+            info::oath_code(reader, host)
+        }
+        ["otp", "info", "--reader", reader] if !reader.is_empty() => info::otp(reader, host),
+        ["fido", "info", "--device", name] if !name.is_empty() => {
+            fido::info(&device::path(name), host)
         }
         ["openpgp", action, "--reader", reader] if !reader.is_empty() => {
             let action = openpgp::Action::parse(action).ok_or_else(usage)?;

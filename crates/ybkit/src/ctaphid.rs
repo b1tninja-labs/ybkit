@@ -27,6 +27,9 @@ pub const CAPABILITIES_AT: usize = 16;
 /// The `CTAP` command byte of `authenticatorReset` (`fido:ctap-2.3§6.6`), which **destroys every
 /// credential**. It is sent alone as the data of [`CBOR`].
 pub const AUTHENTICATOR_RESET: u8 = 0x07;
+/// The `CTAP` command byte of `authenticatorGetInfo` (`fido:ctap-2.3§6.4`). It takes no parameters
+/// and is sent alone as the data of [`CBOR`].
+pub const AUTHENTICATOR_GET_INFO: u8 = 0x04;
 /// Length of the `CTAPHID_INIT` nonce.
 pub const NONCE_LENGTH: usize = 8;
 

@@ -54,6 +54,28 @@ pub fn reset(device: &mut (impl Read + Write), nonce: [u8; NONCE_LENGTH]) -> Res
         .ok_or_else(|| format!("an empty answer. {unknown}"))
 }
 
+/// Ask for a channel, then send `authenticatorGetInfo`, once. Returns the answer: the `CTAP` status
+/// byte and, on success, `CBOR`.
+pub fn get_info(
+    device: &mut (impl Read + Write),
+    nonce: [u8; NONCE_LENGTH],
+) -> Result<Vec<u8>, String> {
+    let (channel, capabilities) = open_channel(device, nonce)?;
+    if capabilities & ctaphid::CAPABILITY_CBOR == 0 {
+        return Err(
+            "this device does not take CTAP2 commands; only CTAPHID_INIT was sent".to_owned(),
+        );
+    }
+    send(
+        device,
+        channel,
+        ctaphid::CBOR,
+        &[ctaphid::AUTHENTICATOR_GET_INFO],
+    )?;
+    let mut answer = Answer::new(channel, ctaphid::CBOR);
+    receive(device, &mut answer, PACKET_LIMIT)
+}
+
 /// The channel the device gives, and its capability flags.
 fn open_channel(
     device: &mut (impl Read + Write),

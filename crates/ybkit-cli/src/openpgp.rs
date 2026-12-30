@@ -1,13 +1,19 @@
 //! The `OpenPGP` card application: change and unblock `PIN`s, factory reset. The commands are
 //! `gpgkit`'s; section numbers are those of `gnupg:openpgp-card`.
 
+use std::fmt::Write as _;
+
 use gpgkit::{
-    ChangeablePassword, Command, DataObject, Encoding, Kdf, KdfAlgorithm, Password, PasswordFormat,
-    PasswordStatus, Response, Status, TransferLimits,
+    AlgorithmAttributes, ApplicationRelatedData, ChangeablePassword, Command, DataObject, Encoding,
+    Kdf, KdfAlgorithm, KeyRef, KeyStatus, Password, PasswordFormat, PasswordStatus, Response,
+    Status, TouchPolicy, TransferLimits,
 };
+use ybkit::openpgp::TouchPolicy as YubicoTouch;
 
 use crate::admin::{Host, ask, ask_new, confirm, exchange, select};
+use crate::date::utc;
 use crate::pcsc::Transmit;
+use crate::report::hex;
 
 /// What to do.
 #[derive(Debug, Clone, Copy)]
@@ -143,6 +149,121 @@ fn change(
         attempt(card, &request, Some(&status), which, "change PIN")?;
         Ok(format!("the OpenPGP {} is changed", which.name()))
     })
+}
+
+/// `SELECT` and one `GET DATA` of the application related data (`6E`, `§4.4.1`). No `PIN`.
+pub fn info(reader: &str, host: &mut impl Host) -> Result<String, String> {
+    host.with_card(reader, &mut |card| {
+        select_application(card)?;
+        let (data, answer) = read(card, DataObject::ApplicationRelatedData)?;
+        if answer != Status::Success {
+            return Err(format!(
+                "reading the application data: the card answered {:04X}",
+                answer.word()
+            ));
+        }
+        let data = ApplicationRelatedData::parse(&data)
+            .map_err(|error| format!("reading the application data: {error}"))?;
+        Ok(describe(&data))
+    })
+}
+
+fn describe(data: &ApplicationRelatedData<'_>) -> String {
+    let mut text = String::new();
+    if let Some(id) = data.application_id {
+        // `§4.2.1`: main and secondary version, in binary-coded decimal.
+        let [major, minor] = id.version;
+        let _ = writeln!(text, "OpenPGP version: {major:x}.{minor:x}");
+        let _ = writeln!(text, "manufacturer: {:#06x}", id.manufacturer);
+        let _ = writeln!(text, "serial: {}", id.serial);
+    }
+    if let Some(status) = data.password_status {
+        let _ = writeln!(text, "user PIN tries left: {}", status.user_tries);
+        let _ = writeln!(
+            text,
+            "reset code tries left: {}",
+            status.resetting_code_tries
+        );
+        let _ = writeln!(text, "admin PIN tries left: {}", status.admin_tries);
+        let _ = writeln!(
+            text,
+            "user PIN for signing: {}",
+            if status.signing_password_stays_verified {
+                "once"
+            } else {
+                "each signature"
+            }
+        );
+    }
+    for (name, key) in [
+        ("signature", KeyRef::Signature),
+        ("decryption", KeyRef::Decryption),
+        ("authentication", KeyRef::Authentication),
+    ] {
+        let _ = writeln!(text, "{name} key:");
+        let status = data.key_information.as_ref().and_then(|k| k.status(key));
+        let _ = writeln!(
+            text,
+            "  status: {}",
+            match status {
+                Some(KeyStatus::NotPresent) => "not present",
+                Some(KeyStatus::Generated) => "generated on the card",
+                Some(KeyStatus::Imported) => "imported",
+                Some(KeyStatus::Other(_)) => "unknown value",
+                None => "not reported",
+            }
+        );
+        if let Some(attributes) = data.algorithms.get(key) {
+            let _ = writeln!(text, "  algorithm: {}", algorithm(attributes));
+        }
+        if let Some(prints) = data.fingerprints {
+            let print = prints.get(key).map_or_else(
+                || "none".to_owned(),
+                |bytes| hex(&bytes).to_ascii_uppercase(),
+            );
+            let _ = writeln!(text, "  fingerprint: {print}");
+        }
+        if let Some(times) = data.generation_times {
+            let time = times.get(key).map_or_else(
+                || "not specified".to_owned(),
+                |seconds| utc(u64::from(seconds)),
+            );
+            let _ = writeln!(text, "  generated: {time}");
+        }
+        let touch = data
+            .user_interaction
+            .get(key)
+            .map_or("not reported", |flag| touch(flag.policy));
+        let _ = writeln!(text, "  touch: {touch}");
+    }
+    text.trim_end().to_owned()
+}
+
+fn algorithm(attributes: &AlgorithmAttributes<'_>) -> String {
+    match *attributes {
+        AlgorithmAttributes::Rsa { modulus_bits, .. } => format!("RSA {modulus_bits}"),
+        AlgorithmAttributes::Ec { usage, oid, .. } => attributes.curve().map_or_else(
+            || format!("{usage:?}, curve OID {}", hex(oid)),
+            |curve| format!("{usage:?}, {curve:?}"),
+        ),
+        AlgorithmAttributes::Other { id, rest } => format!("algorithm {id:#04x} {}", hex(rest)),
+        _ => "unknown".to_owned(),
+    }
+}
+
+/// The card specification reserves `03` and `04` for one vendor; `yubico:pgp-attestation` names
+/// them.
+fn touch(policy: TouchPolicy) -> &'static str {
+    match policy {
+        TouchPolicy::Disabled => "off",
+        TouchPolicy::Enabled => "on",
+        TouchPolicy::Permanent => "on, permanent",
+        TouchPolicy::Other(code) => match YubicoTouch::from_code(code) {
+            Some(YubicoTouch::Cached) => "cached",
+            Some(YubicoTouch::PermanentCached) => "cached, permanent",
+            _ => "unknown value",
+        },
+    }
 }
 
 /// `VERIFY` with `PW3`, then `RESET RETRY COUNTER` with `P1` `02` (`§7.2.2`, `§7.2.4`).

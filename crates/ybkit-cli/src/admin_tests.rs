@@ -35,11 +35,12 @@ impl Transmit for FakeCard {
 }
 
 /// A `HID` device: answers `CTAPHID_INIT` with the capabilities given, then one `CTAPHID_CBOR`
-/// with keepalives and the status given.
+/// with keepalives and the status given, or with `cbor` if that is set.
 struct FakeHid {
     log: Log,
     capabilities: u8,
     status: u8,
+    cbor: Vec<u8>,
     reports: VecDeque<[u8; 64]>,
 }
 
@@ -63,6 +64,19 @@ impl Write for FakeHid {
             init[15..19].copy_from_slice(&[0, 0, 0, 3]);
             init[7 + 16] = self.capabilities;
             self.reports.push_back(init);
+        } else if !self.cbor.is_empty() {
+            let mut packet = [0; 64];
+            packet[..5].copy_from_slice(&[0, 0, 0, 3, 0x90]);
+            packet[5..7].copy_from_slice(&u16::try_from(self.cbor.len()).unwrap().to_be_bytes());
+            let (first, rest) = self.cbor.split_at(self.cbor.len().min(57));
+            packet[7..7 + first.len()].copy_from_slice(first);
+            self.reports.push_back(packet);
+            for (sequence, part) in (0_u8..).zip(rest.chunks(59)) {
+                let mut packet = [0; 64];
+                packet[..5].copy_from_slice(&[0, 0, 0, 3, sequence]);
+                packet[5..5 + part.len()].copy_from_slice(part);
+                self.reports.push_back(packet);
+            }
         } else {
             // Many keepalives first, more than a read without a touch would pass over.
             let mut keepalive = [0; 64];
@@ -89,6 +103,7 @@ struct Fake {
     visible: bool,
     capabilities: u8,
     status: u8,
+    cbor: Vec<u8>,
 }
 
 impl Host for Fake {
@@ -126,12 +141,17 @@ impl Host for Fake {
         session(&mut card)
     }
 
+    fn now(&self) -> u64 {
+        NOW
+    }
+
     fn open_hid(&mut self, path: &str) -> Result<FakeHid, String> {
         self.log.borrow_mut().push(Event::Open(path.to_owned()));
         Ok(FakeHid {
             log: Rc::clone(&self.log),
             capabilities: self.capabilities,
             status: self.status,
+            cbor: self.cbor.clone(),
             reports: VecDeque::new(),
         })
     }
@@ -172,6 +192,12 @@ impl Fake {
         open.is_some_and(|at| !log[at..].contains(&Event::Line))
     }
 }
+
+/// The time the fake host tells. `NOW / 30` is 2 000 000 and `NOW / 60` is 1 000 000.
+const NOW: u64 = 60_000_000;
+
+#[path = "info_tests.rs"]
+mod info;
 
 fn go(words: &str, fake: &mut Fake) -> Result<String, String> {
     let words: Vec<&str> = words.split(' ').collect();

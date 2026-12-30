@@ -438,6 +438,42 @@ Choices and inferences:
   device keeps its path or instance id across a replug into the same port is an assumption.
 - **Nothing here was run against a key.** Every test uses a fake card or `HID` device.
 
+## Read-only commands
+
+Read 2026-12-29 for the reading commands of `crates/ybkit-cli`. No `ykman` or other implementation source.
+
+| Source | Sections | Used for |
+|---|---|---|
+| `yubico:get-device-info` | the whole page | device information over `CCID`: `SELECT` of the OTP application, `00 01 13 00` |
+| `yubico:otp-read-status`, `otp-commands` (§Status structure), `ykdef` (`status_st`) | the sections named | `00 03 00 00`, the six bytes, the slot bits |
+| `yubico:piv-extensions` (§GET METADATA, §GET SERIAL), `piv-metadata`, `piv-version` | whole or the sections named | `FD`, `F8`, `F7`, the slots, `00 C0 00 00` after `61xx` |
+| `yubico:ykoath`, `oath-commands` | both whole | `SELECT`, `LIST`, `CALCULATE ALL`, `CALCULATE`, `SEND REMAINING`, the `period/issuer:account` name |
+| `RFC 6238` | §5.2 | the default period of 30 s |
+| `gnupg:openpgp-card` (`2d2652a2bd69`) | §4.2.1, §4.4.1 | `AID` version and serial, the objects inside `6E` |
+| `fido:ctap-2.3` (`3bdbce1ba4ec`) | §6.4, §8 | `authenticatorGetInfo`, its members, `CTAP2` canonical `CBOR` |
+| `RFC 8949` | §3, §3.1, §3.3 | the `CBOR` head and major types (the one verified erratum, 8589, is in §5.6.1) |
+
+Choices and inferences:
+
+- **Management application not used.** `config-reference` gives `0x1d` as the `CCID` read but no `P1` or `P2`, and no
+  page read shows that command whole. `info --reader` reads through the OTP application, which `get-device-info` shows
+  byte for byte. A key with that application turned off will refuse it.
+- **OTP slot bits** are taken from the first touch-level byte, from the examples; `ykdef` gives no byte order. Both
+  bytes are shown.
+- **Empty PIV slot.** No page gives the status word of `GET METADATA` for a slot with no key, so every answer but
+  `9000` is reported with its word.
+- **No PIN is sent**, so no retry counter can move. No page says that the reads themselves leave the counters alone.
+- **`CALCULATE ALL`** calculates no HOTP credential and none that needs a touch (`ykoath`), and only its calculated
+  credentials are calculated again for another period. It first sends every TOTP credential the 30 s time step. **For
+  a credential with the "only increasing" property and a longer period**, that step is higher than its own; if the key
+  keeps the highest challenge seen, later codes of its own period would be refused. No page says what is kept, and
+  `LIST` does not show the property.
+- **A period in a name** is digits then `/` at its start. A name that only looks like one would be calculated with
+  that period.
+- **`CBOR`** read is bounded by the answer's length and four levels; canonical integer length and key order are not
+  checked.
+- **Nothing here was run against a key.** Every test uses a fake card or `HID` device.
+
 ## Reading log
 
 | Date | What | Result |
@@ -453,3 +489,4 @@ Choices and inferences:
 | 2026-12-27 | the fourteen pages of "Pages read whole on 2026-12-27" | read whole; `OATH` example bytes agree with the code; `HID` reports, `NFC` write tag, `AES` challenge and set-key, retry safety of reads open |
 | 2026-12-27 | `u2f-commands`, Table 1 of "Get device info" | tag `0x0f` named (inferred for the `FIDO` read); `0x10`, `0x20`, `0x21` not listed there |
 | 2026-12-29 | the sections of "PIN changes and resets from the command line" | `PIN` and reset subcommands built over fake devices |
+| 2026-12-29 | the sections of "Read-only commands"; the `ykman` documentation pages for `docs/ykman-parity.md` | read-only subcommands built over fake devices |

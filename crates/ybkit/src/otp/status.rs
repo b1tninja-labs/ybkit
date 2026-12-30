@@ -5,6 +5,7 @@
 //! so this reads the six bytes of the structure and nothing around them.
 
 use crate::Command;
+use crate::management::OTP_READ_SLOT;
 
 /// Length of the status structure.
 pub const STATUS_LENGTH: usize = 6;
@@ -42,6 +43,25 @@ impl Status {
             sequence,
             touch_level: [first, second],
         })
+    }
+}
+
+/// `CCID`: `INS` of a request to the `OTP` applet, whose `P1` is a slot
+/// (`yubico:get-device-info§Command APDU info`). Other slots **write**.
+pub const API_REQUEST_INS: u8 = 0x01;
+
+/// The `CCID` command that reads the device information through the `OTP` applet: the request for
+/// slot [`OTP_READ_SLOT`] (firmware 4.1 and later). Send it
+/// after selecting [`AID`](super::AID). Read the answer with
+/// [`DeviceInfo::parse`](crate::management::read::DeviceInfo::parse). It changes nothing.
+#[must_use]
+pub fn read_device_info() -> Command {
+    Command {
+        cla: 0x00,
+        ins: API_REQUEST_INS,
+        p1: OTP_READ_SLOT,
+        p2: 0x00,
+        data: Vec::new(),
     }
 }
 

@@ -39,6 +39,15 @@ fn capabilities(field: CapabilityBytes) -> String {
     format!("{} ({bits:#06x})", names(bits))
 }
 
+/// Lower-case hexadecimal, two digits a byte.
+pub fn hex(bytes: &[u8]) -> String {
+    let mut text = String::new();
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
 /// One line for each field the answer carried.
 pub fn render(info: &DeviceInfo) -> String {
     let mut lines: Vec<(&str, String)> = Vec::new();

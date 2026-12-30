@@ -3,7 +3,7 @@
 use ybkit::otp::config::{
     CONFIG_LENGTH, ConfigFlag, ConfigSlot, ExtFlag, Fixed, SlotConfig, TicketFlag, configure,
 };
-use ybkit::otp::status::{Status, read_status};
+use ybkit::otp::status::{Status, read_device_info, read_status};
 
 fn sample() -> SlotConfig {
     SlotConfig {
@@ -141,4 +141,15 @@ fn a_frame_is_payload_slot_crc_and_zero_filler() {
     assert_eq!(frame.len(), 70);
     assert_eq!(frame[..64], payload);
     assert_eq!(frame[64..], [0x38, 0xaa, 0xbb, 0, 0, 0]);
+}
+
+/// The example of `yubico:get-device-info§Examples`: `00 01 13 00`.
+#[test]
+fn the_device_information_read_is_the_request_for_slot_13() {
+    let command = read_device_info();
+    assert_eq!(
+        (command.cla, command.ins, command.p1, command.p2),
+        (0, 1, 0x13, 0)
+    );
+    assert_eq!(command.data, [] as [u8; 0]);
 }

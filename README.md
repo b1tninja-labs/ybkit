@@ -3,7 +3,7 @@
 YubiKey device protocols (management, OTP, OATH, PIV management, FIDO) as typed, I/O-free Rust crates, built from Yubico's published documentation
 
 Status: protocols as typed values with gaps (`ROADMAP.md`), and a command that reads a device, changes and unblocks
-PINs and resets applications.
+PINs and resets applications. `docs/ykman-parity.md` sets it beside Yubico's `ykman`.
 
 ## Use
 
@@ -17,6 +17,19 @@ administrator terminal; find the instance id there with:
     Get-PnpDevice -PresentOnly -Class HIDClass | Where-Object InstanceId -like 'HID\VID_1050*'
 
 On Linux the device is the key's `/dev/hidrawN`.
+
+## Reading the applications
+
+    ybkit info --reader <name>
+    ybkit openpgp info --reader <name>
+    ybkit piv info --reader <name>
+    ybkit oath info --reader <name>
+    ybkit oath accounts list|code --reader <name>
+    ybkit otp info --reader <name>
+    ybkit fido info --device <path or Windows instance id>
+
+None sends a PIN or writes a setting. `oath accounts code` computes TOTP codes only, skips accounts that need a touch,
+and cannot unlock a password-protected application. These have been tested against fake devices only.
 
 ## PINs and resets
 

@@ -1,12 +1,15 @@
-//! `ybkit`: read a `YubiKey`'s device information, change and unblock `PIN`s, and reset
-//! applications. `info` sends only `CTAPHID_INIT` and the device-information read; each command that
-//! changes something is its own subcommand (`admin`).
+//! `ybkit`: read a `YubiKey`'s device information and applications, change and unblock `PIN`s, and
+//! reset applications. `info --device` sends only `CTAPHID_INIT` and the device-information read;
+//! the other reads and each command that changes something are their own subcommands (`admin`).
 //!
 //! A device or reader is opened only when it is named with `--device` or `--reader`.
 
 mod admin;
+mod cbor;
+mod date;
 mod device;
 mod fido;
+mod info;
 mod openpgp;
 mod pcsc;
 mod piv;
@@ -34,10 +37,9 @@ const TOUCH_TIMEOUT: Duration = Duration::from_secs(60);
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let result = match args.first() {
-        Some(&("readers" | "openpgp" | "piv" | "oath" | "fido")) => {
-            admin::run(&args, &mut System).map(|line| line + "\n")
-        }
+    let result = match args[..] {
+        ["readers" | "openpgp" | "piv" | "oath" | "otp" | "fido", ..]
+        | ["info", "--reader", ..] => admin::run(&args, &mut System).map(|line| line + "\n"),
         _ => run(&args, |path| open_device(path, TIMEOUT)).map(|info| report::render(&info)),
     };
     match result {
@@ -87,6 +89,13 @@ impl admin::Host for System {
         session: &mut dyn FnMut(&mut dyn pcsc::Transmit) -> Result<String, String>,
     ) -> Result<String, String> {
         pcsc::with_card(reader, session)
+    }
+
+    fn now(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
     }
 
     fn open_hid(&mut self, path: &str) -> Result<std::fs::File, String> {
