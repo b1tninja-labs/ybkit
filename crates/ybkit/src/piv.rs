@@ -1,6 +1,7 @@
 //! Yubico's additions to `PIV`. Source: `yubico:piv-extensions`, read whole.
 //!
-//! Standard `PIV` commands and status words are not here: they belong to `cardkit`. The two
+//! Of the standard `PIV` commands only `SELECT`, `CHANGE REFERENCE DATA` and `RESET RETRY COUNTER`
+//! are here, from `NIST SP 800-73-5`; the rest, and the standard status words, belong to `cardkit`. The two
 //! status words below are the ones Yubico's per-command pages give for its own commands. The one
 //! exception is [`auth`]: management key authentication as Yubico's page gives it.
 
@@ -70,6 +71,44 @@ pub const DELETE_KEY_P1: u8 = 0xff;
 pub const PIN_POLICY_TAG: u8 = 0xaa;
 /// `TLV` tag that sets the touch policy on generate and import.
 pub const TOUCH_POLICY_TAG: u8 = 0xab;
+
+/// What selects the application: its `AID` without the two version bytes
+/// (`nist:sp800-73pt1-5§2.2`; `yubico:piv-reset` sends these nine).
+pub const AID: [u8; 9] = [0xa0, 0x00, 0x00, 0x03, 0x08, 0x00, 0x00, 0x10, 0x00];
+/// `INS` of `SELECT` (`nist:sp800-73pt2-5§3.1.1`).
+pub const SELECT_INS: u8 = 0xa4;
+/// `INS` of `CHANGE REFERENCE DATA` (`nist:sp800-73pt2-5§3.2.2`).
+pub const CHANGE_REFERENCE_INS: u8 = 0x24;
+/// `INS` of `RESET RETRY COUNTER` (`nist:sp800-73pt2-5§3.2.3`).
+pub const RESET_RETRY_INS: u8 = 0x2c;
+/// The width of the `PIN` and `PUK` fields (`nist:sp800-73pt2-5§2.4.3`).
+pub const PIN_FIELD_LENGTH: usize = 8;
+
+/// The field a `PIN` of 6 to 8 characters travels in, filled out with `0xff`
+/// (`nist:sp800-73pt2-5§2.4.3`). The standard allows decimal digits only; Yubico's `PIV` commands
+/// page allows any `ASCII` character, and the printable ones are taken. `None` for anything else.
+#[must_use]
+pub fn pin_field(pin: &[u8]) -> Option<[u8; PIN_FIELD_LENGTH]> {
+    if !(6..=PIN_FIELD_LENGTH).contains(&pin.len()) || !pin.iter().all(|&b| is_printable(b)) {
+        return None;
+    }
+    let mut field = [0xff; PIN_FIELD_LENGTH];
+    field[..pin.len()].copy_from_slice(pin);
+    Some(field)
+}
+
+/// The field a `PUK` travels in: exactly eight bytes (`nist:sp800-73pt2-5§2.4.3`). Printable
+/// `ASCII` only is taken here. Yubico's page speaks of 6 to 8 characters but no page read says how a
+/// shorter one is filled out, so it is refused.
+#[must_use]
+pub fn puk_field(puk: &[u8]) -> Option<[u8; PIN_FIELD_LENGTH]> {
+    let field = <[u8; PIN_FIELD_LENGTH]>::try_from(puk).ok()?;
+    field.iter().all(|&b| is_printable(b)).then_some(field)
+}
+
+const fn is_printable(byte: u8) -> bool {
+    byte.is_ascii_graphic() || byte == b' '
+}
 
 /// Key reference of the `PIN`, as `GET METADATA` takes it.
 pub const SLOT_PIN: u8 = 0x80;

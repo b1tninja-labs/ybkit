@@ -3,10 +3,11 @@
 //! are the caller's business. Nothing here sends anything.
 
 use super::{
-    DELETE_KEY_P1, ImportTag, Instruction, MANAGEMENT_KEY_LENGTH, ManagementKeyTouch,
-    PIN_POLICY_TAG, PinPolicy, SET_MANAGEMENT_KEY_ALGORITHM, SET_MANAGEMENT_KEY_P1,
-    SET_MANAGEMENT_KEY_P2_CACHED, SET_MANAGEMENT_KEY_P2_NO_TOUCH, SET_MANAGEMENT_KEY_P2_TOUCH,
-    SLOT_ATTESTATION, SLOT_MANAGEMENT_KEY, TOUCH_POLICY_TAG, TouchPolicy, ber,
+    AID, CHANGE_REFERENCE_INS, DELETE_KEY_P1, ImportTag, Instruction, MANAGEMENT_KEY_LENGTH,
+    ManagementKeyTouch, PIN_FIELD_LENGTH, PIN_POLICY_TAG, PinPolicy, RESET_RETRY_INS, SELECT_INS,
+    SET_MANAGEMENT_KEY_ALGORITHM, SET_MANAGEMENT_KEY_P1, SET_MANAGEMENT_KEY_P2_CACHED,
+    SET_MANAGEMENT_KEY_P2_NO_TOUCH, SET_MANAGEMENT_KEY_P2_TOUCH, SLOT_ATTESTATION,
+    SLOT_MANAGEMENT_KEY, SLOT_PIN, SLOT_PUK, TOUCH_POLICY_TAG, TouchPolicy, ber,
 };
 pub use crate::Command;
 use crate::Error;
@@ -186,4 +187,53 @@ pub fn delete_key(slot: u8) -> Command {
         slot,
         Vec::new(),
     )
+}
+
+/// Select the application (`nist:sp800-73pt2-5§3.1.1`). The standard's command also asks for the
+/// answer with a zero `Le`, which the sender adds.
+#[must_use]
+pub fn select() -> Command {
+    Command {
+        cla: 0x00,
+        ins: SELECT_INS,
+        p1: 0x04,
+        p2: 0x00,
+        data: AID.to_vec(),
+    }
+}
+
+fn two_fields(
+    ins: u8,
+    p2: u8,
+    first: [u8; PIN_FIELD_LENGTH],
+    second: [u8; PIN_FIELD_LENGTH],
+) -> Command {
+    Command {
+        cla: 0x00,
+        ins,
+        p1: 0x00,
+        p2,
+        data: [first, second].concat(),
+    }
+}
+
+/// Replace the `PIN` (`nist:sp800-73pt2-5§3.2.2`). **A wrong `current` uses up a try.** Make the
+/// fields with [`pin_field`](super::pin_field).
+#[must_use]
+pub fn change_pin(current: &[u8; PIN_FIELD_LENGTH], new: &[u8; PIN_FIELD_LENGTH]) -> Command {
+    two_fields(CHANGE_REFERENCE_INS, SLOT_PIN, *current, *new)
+}
+
+/// Replace the `PUK` (`nist:sp800-73pt2-5§3.2.2`). **A wrong `current` uses up a try.** Make the
+/// fields with [`puk_field`](super::puk_field).
+#[must_use]
+pub fn change_puk(current: &[u8; PIN_FIELD_LENGTH], new: &[u8; PIN_FIELD_LENGTH]) -> Command {
+    two_fields(CHANGE_REFERENCE_INS, SLOT_PUK, *current, *new)
+}
+
+/// Set a new `PIN` and give it its tries back, with the `PUK` (`nist:sp800-73pt2-5§3.2.3`). **A
+/// wrong `puk` uses up one of the `PUK`'s tries.**
+#[must_use]
+pub fn unblock_pin(puk: &[u8; PIN_FIELD_LENGTH], new_pin: &[u8; PIN_FIELD_LENGTH]) -> Command {
+    two_fields(RESET_RETRY_INS, SLOT_PIN, *puk, *new_pin)
 }

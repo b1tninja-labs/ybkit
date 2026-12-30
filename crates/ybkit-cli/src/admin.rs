@@ -1,0 +1,176 @@
+//! The commands that change `PIN`s or erase applications. Each sends one thing it was written for.
+//!
+//! The order is always: read the command line, ask for the confirmation word, ask for the `PIN`s
+//! and check them, and only then open the reader or device named. A failed step is reported and
+//! never tried again.
+
+use std::io::{Read, Write};
+
+use crate::pcsc::Transmit;
+use crate::{device, fido, openpgp, piv};
+
+/// The lines of the usage text for these commands.
+pub const USAGE: &str = "  ybkit readers
+  ybkit openpgp change-pin       --reader <name>
+  ybkit openpgp change-admin-pin --reader <name>
+  ybkit openpgp unblock-pin      --reader <name>   (with the admin PIN)
+  ybkit openpgp reset            --reader <name>   (erases the OpenPGP application)
+  ybkit piv change-pin  --reader <name>
+  ybkit piv change-puk  --reader <name>
+  ybkit piv unblock-pin --reader <name>            (with the PUK)
+  ybkit piv reset       --reader <name>            (erases the PIV application)
+  ybkit oath reset      --reader <name>            (erases the OATH application)
+  ybkit fido reset      --device <HID path or Windows instance id>   (erases FIDO)
+
+The reader or device must be named. PINs are read from standard input, never from the command line.";
+
+/// What these commands need from the world, so that a test can stand in for all of it.
+pub trait Host {
+    /// An opened `HID` device.
+    type Hid: Read + Write;
+    /// Say something to the person.
+    fn say(&mut self, line: &str);
+    /// Whether what is typed shows on the screen.
+    fn input_visible(&self) -> bool;
+    /// One line of standard input without its line ending; an error at its end.
+    fn read_line(&mut self) -> Result<String, String>;
+    /// The names of the smart-card readers.
+    fn readers(&mut self) -> Result<Vec<String>, String>;
+    /// Run `session` against the card in `reader`.
+    fn with_card(
+        &mut self,
+        reader: &str,
+        session: &mut dyn FnMut(&mut dyn Transmit) -> Result<String, String>,
+    ) -> Result<String, String>;
+    /// Open the `HID` device at `path` for an exchange that waits for a touch.
+    fn open_hid(&mut self, path: &str) -> Result<Self::Hid, String>;
+}
+
+/// Carry out one of these command lines. The error for any other never repeats what was typed, in
+/// case a `PIN` was.
+pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
+    let usage = || format!("usage:\n{USAGE}");
+    match *args {
+        ["readers"] => {
+            let readers = host.readers()?;
+            Ok(if readers.is_empty() {
+                "no smart-card reader".to_owned()
+            } else {
+                readers.join("\n")
+            })
+        }
+        ["openpgp", action, "--reader", reader] if !reader.is_empty() => {
+            let action = openpgp::Action::parse(action).ok_or_else(usage)?;
+            openpgp::run(action, reader, host)
+        }
+        ["piv", action, "--reader", reader] if !reader.is_empty() => {
+            let action = piv::Action::parse(action).ok_or_else(usage)?;
+            piv::run(action, reader, host)
+        }
+        ["oath", "reset", "--reader", reader] if !reader.is_empty() => oath_reset(reader, host),
+        ["fido", "reset", "--device", name] if !name.is_empty() => {
+            fido::reset(&device::path(name), name, host)
+        }
+        _ => Err(usage()),
+    }
+}
+
+/// Say what is about to be lost and go on only if `word` is typed exactly.
+pub fn confirm(host: &mut impl Host, word: &str, loss: &str) -> Result<(), String> {
+    host.say(loss);
+    host.say(&format!("Type {word} to go on:"));
+    if host.read_line()? == word {
+        Ok(())
+    } else {
+        // What was typed is not repeated.
+        Err("not confirmed; nothing was sent".to_owned())
+    }
+}
+
+/// Ask for one secret. It is never echoed back, logged or put in a message.
+pub fn ask(host: &mut impl Host, what: &str) -> Result<String, String> {
+    if host.input_visible() {
+        host.say("warning: what you type next is VISIBLE on the screen");
+    }
+    host.say(&format!("{what}:"));
+    host.read_line()
+}
+
+/// Ask for a new secret twice.
+pub fn ask_new(
+    host: &mut impl Host,
+    what: &str,
+    check: impl Fn(&str) -> Result<(), String>,
+) -> Result<String, String> {
+    let first = ask(host, &format!("New {what}"))?;
+    check(&first)?;
+    if ask(host, &format!("New {what} again"))? == first {
+        Ok(first)
+    } else {
+        Err(format!("the two new {what}s differ; nothing was sent"))
+    }
+}
+
+/// Send one command and split the answer into data and status word. `what` names the step.
+pub fn exchange(
+    card: &mut dyn Transmit,
+    command: &[u8],
+    what: &str,
+) -> Result<(Vec<u8>, u16), String> {
+    let mut answer = card.transmit(command).map_err(|error| {
+        format!("{what}: {error}. Whether the card carried it out is unknown; it is not sent again")
+    })?;
+    let at = answer
+        .len()
+        .checked_sub(2)
+        .ok_or_else(|| format!("{what}: the answer has no status word"))?;
+    let status = u16::from_be_bytes([answer[at], answer[at + 1]]);
+    answer.truncate(at);
+    Ok((answer, status))
+}
+
+/// The bytes of a short command. `le` asks for an answer with a zero `Le`.
+pub fn apdu(command: &ybkit::Command, le: bool) -> Result<Vec<u8>, String> {
+    let mut bytes = vec![command.cla, command.ins, command.p1, command.p2];
+    if !command.data.is_empty() {
+        let length = u8::try_from(command.data.len()).map_err(|_| "a command too long")?;
+        bytes.push(length);
+        bytes.extend_from_slice(&command.data);
+    }
+    if le {
+        bytes.push(0);
+    }
+    Ok(bytes)
+}
+
+/// Select an application. `61xx` is success with an answer that is not needed here.
+pub fn select(card: &mut dyn Transmit, command: &[u8], name: &str) -> Result<(), String> {
+    match exchange(card, command, &format!("SELECT {name}"))?.1 {
+        0x9000 | 0x6100..=0x61ff => Ok(()),
+        status => Err(format!(
+            "SELECT {name}: the card answered {status:04X}; nothing else was sent"
+        )),
+    }
+}
+
+/// `ykoath§SELECT INSTRUCTION` and `§RESET INSTRUCTION`.
+fn oath_reset(reader: &str, host: &mut impl Host) -> Result<String, String> {
+    confirm(
+        host,
+        "ERASE-OATH",
+        &format!("This erases EVERY OATH credential and the access code on: {reader}"),
+    )?;
+    let select_oath = apdu(&ybkit::oath::command::select(), false)?;
+    let reset = apdu(&ybkit::oath::command::reset(), false)?;
+    host.with_card(reader, &mut |card| {
+        select(card, &select_oath, "OATH")?;
+        match exchange(card, &reset, "OATH reset")?.1 {
+            0x9000 => Ok("the OATH application is reset".to_owned()),
+            status => Err(format!("OATH reset: the card answered {status:04X}")),
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "admin_tests.rs"]
+mod tests;

@@ -1,6 +1,6 @@
 # ybkit: YubiKey device protocols as typed, I/O-free Rust
 
-Status: **scaffolded 2026-12-20 at the owner's request; untiered and unsequenced.** Rungs 1 to 6 are built with gaps; no I/O is. `ROADMAP.md` has the state of each obligation.
+Status: **scaffolded 2026-12-20 at the owner's request; untiered and unsequenced.** Rungs 1 to 6 are built with gaps; the library does no I/O, and the `ybkit` command (`crates/ybkit-cli`) does. `ROADMAP.md` has the state of each obligation.
 
 ## The idea
 
@@ -22,13 +22,21 @@ It exists so a passkey, smart-card or attestation test can talk to, or stand in 
 | Passkey passthrough into a Hyper-V guest | `hyperward` (`ROADMAP.md` rows `passkey.*`) and `rdpkit` |
 
 `ybkit` does **not** re-implement any of those. Whether it takes a path dependency on `cardkit` for the APDU
-layer is open decision D3 in `ROADMAP.md`; there is no dependency arrow today.
+layer is open decision D3 in `ROADMAP.md`; there is no dependency on it today. For the PIN and reset commands the
+library carries the few standard PIV shapes they need (`SELECT`, `CHANGE REFERENCE DATA`, `RESET RETRY COUNTER`),
+and the command, not the library, depends on `gpgkit` (OpenPGP card commands) and `pcsckit` (PC/SC transport),
+both pinned by revision.
 
 ## What it must not do
 
 - **Touch a real device unless the caller names it.** Enumeration sends no command that could consume a PIN or PUK
   retry. Changing a management key, resetting an applet, writing a slot or changing a PIN are separate calls that a
   caller must ask for by name.
+- **Change a PIN or erase an application from the command line except as asked.** `ybkit` sends a reset, a
+  PIN change or a command that can consume a retry only from a subcommand written for it, to a reader or device
+  named on that command line, with a typed confirmation word for anything that erases keys or credentials
+  (owner, 2026-12-29). It never blocks a PIN or PUK to make a reset possible, never retries a failed step, and
+  never takes a PIN as an argument.
 - **Return, log or persist secret material** (OATH secrets, slot keys, management keys, PINs).
 - **Claim a byte layout, command code, applet identifier, tag or status word from memory.** Each is read from Yubico's
   published documentation (or the standard it extends) and cited in `docs/sources.md` in the same change. The `yubico`

@@ -1,12 +1,18 @@
-//! `ybkit`: read a `YubiKey`'s device information. It never writes configuration: the only things it
-//! sends are `CTAPHID_INIT` and the device-information read.
+//! `ybkit`: read a `YubiKey`'s device information, change and unblock `PIN`s, and reset
+//! applications. `info` sends only `CTAPHID_INIT` and the device-information read; each command that
+//! changes something is its own subcommand (`admin`).
 //!
-//! A device is opened only when it is named with `--device`.
+//! A device or reader is opened only when it is named with `--device` or `--reader`.
 
+mod admin;
 mod device;
+mod fido;
+mod openpgp;
+mod pcsc;
+mod piv;
 mod report;
 
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -22,19 +28,69 @@ Linux: the device is the key's /dev/hidrawN.";
 
 /// How long a device may take before the program gives up.
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// The same when it waits for a touch: `fido:ctap-2.3§5` calls 30 s a reasonable wait.
+const TOUCH_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    match run(&args, open_device) {
-        Ok(info) => {
-            print!("{}", report::render(&info));
+    let result = match args.first() {
+        Some(&("readers" | "openpgp" | "piv" | "oath" | "fido")) => {
+            admin::run(&args, &mut System).map(|line| line + "\n")
+        }
+        _ => run(&args, |path| open_device(path, TIMEOUT)).map(|info| report::render(&info)),
+    };
+    match result {
+        Ok(text) => {
+            print!("{text}");
             ExitCode::SUCCESS
         }
         Err(message) => {
             eprintln!("{message}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// The real terminal, `PC/SC` service and devices.
+struct System;
+
+impl admin::Host for System {
+    type Hid = std::fs::File;
+
+    fn say(&mut self, line: &str) {
+        eprintln!("{line}");
+    }
+
+    fn input_visible(&self) -> bool {
+        std::io::stdin().is_terminal()
+    }
+
+    fn read_line(&mut self) -> Result<String, String> {
+        let mut line = String::new();
+        let count = std::io::stdin()
+            .read_line(&mut line)
+            .map_err(|error| format!("cannot read standard input: {error}"))?;
+        if count == 0 {
+            return Err("standard input ended; nothing was sent".to_owned());
+        }
+        Ok(line.trim_end_matches(['\r', '\n']).to_owned())
+    }
+
+    fn readers(&mut self) -> Result<Vec<String>, String> {
+        pcsc::readers()
+    }
+
+    fn with_card(
+        &mut self,
+        reader: &str,
+        session: &mut dyn FnMut(&mut dyn pcsc::Transmit) -> Result<String, String>,
+    ) -> Result<String, String> {
+        pcsc::with_card(reader, session)
+    }
+
+    fn open_hid(&mut self, path: &str) -> Result<std::fs::File, String> {
+        open_device(path, TOUCH_TIMEOUT)
     }
 }
 
@@ -46,21 +102,21 @@ fn run<D: Read + Write>(
     match args {
         ["info", "--device", name] => info(name, open),
         ["decode", hex] => decode(hex),
-        _ => Err(USAGE.to_owned()),
+        _ => Err(format!("{USAGE}\n\n{}", admin::USAGE)),
     }
 }
 
 /// Open the device and start the clock on it.
-fn open_device(path: &str) -> Result<std::fs::File, String> {
+fn open_device(path: &str, limit: Duration) -> Result<std::fs::File, String> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open(path)
         .map_err(|error| format!("cannot open {path}: {error}"))?;
     // Reads block, and `std` gives no timeout for a device.
-    std::thread::spawn(|| {
-        std::thread::sleep(TIMEOUT);
-        eprintln!("the device did not answer in {} s", TIMEOUT.as_secs());
+    std::thread::spawn(move || {
+        std::thread::sleep(limit);
+        eprintln!("the device did not answer in {} s", limit.as_secs());
         std::process::exit(1);
     });
     Ok(file)

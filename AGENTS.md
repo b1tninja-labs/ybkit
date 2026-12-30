@@ -33,6 +33,10 @@ collection of `primarysource`; rungs 1 to 6 are built, with gaps, and no I/O
   is a last resort the owner approves.
 - No layout, tag, applet identifier, command code or status word from memory. Read it, cite it in `docs/sources.md`.
 - Never open a real device in a test or a tool without the owner naming it; never send a command that can consume a PIN
-  or PUK retry, write a slot, change a management key or reset an applet.
+  or PUK retry, write a slot, change a management key or reset an applet. One exception, made at the owner's request on
+  2026-12-29: the `ybkit` command may send a reset, PIN-changing or retry-consuming command, only from a subcommand
+  written for that purpose, to a device or reader the user names on the command line, with an explicit confirmation for
+  anything that erases keys or credentials. Tests and agents still never open a real device, through that command or
+  otherwise.
 - No secret material (OATH secrets, keys, PINs) in the repository, a log, a test fixture or a commit message.
 - An emulated device reports itself as emulated.

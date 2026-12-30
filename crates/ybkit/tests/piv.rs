@@ -505,3 +505,48 @@ fn the_aes_authentication_example_of_sp_800_73() {
         [&[0x7c, 0x12, 0x82, 0x10][..], &response].concat()
     );
 }
+
+#[test]
+fn the_standard_pin_commands_have_the_shapes_of_sp_800_73() {
+    use ybkit::piv::{command, pin_field, puk_field};
+
+    let pin = pin_field(b"111222").unwrap();
+    assert_eq!(pin, *b"111222\xff\xff");
+    let puk = puk_field(b"33334444").unwrap();
+    for (built, ins, p2, first, second) in [
+        (command::change_pin(&pin, &puk), 0x24, 0x80, pin, puk),
+        (command::change_puk(&puk, &pin), 0x24, 0x81, puk, pin),
+        (command::unblock_pin(&puk, &pin), 0x2c, 0x80, puk, pin),
+    ] {
+        assert_eq!((built.cla, built.ins, built.p1, built.p2), (0, ins, 0, p2));
+        assert_eq!(built.data, [first, second].concat());
+    }
+    let select = command::select();
+    assert_eq!((select.ins, select.p1, select.p2), (0xa4, 4, 0));
+    assert_eq!(select.data, [0xa0, 0, 0, 3, 8, 0, 0, 0x10, 0]);
+}
+
+#[test]
+fn a_pin_or_puk_of_the_wrong_length_or_characters_has_no_field() {
+    use ybkit::piv::{pin_field, puk_field};
+
+    assert!(pin_field(b"12345678").is_some());
+    assert!(pin_field(b"ab c!~").is_some());
+    for pin in [
+        &b"12345"[..],
+        b"123456789",
+        b"12345\n",
+        b"12345\x7f",
+        b"12345\xff",
+    ] {
+        assert_eq!(pin_field(pin), None, "{pin:?}");
+    }
+    for puk in [
+        &b"1234567"[..],
+        b"123456789",
+        b"1234567\0",
+        b"123456\xc3\xa9",
+    ] {
+        assert_eq!(puk_field(puk), None, "{puk:?}");
+    }
+}

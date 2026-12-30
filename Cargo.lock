@@ -3,6 +3,24 @@
 version = 4
 
 [[package]]
+name = "gpgkit"
+version = "0.1.0"
+source = "git+https://github.com/b1tninja-labs/gpgkit?rev=ed9275189ebdaea22837b9c59deda687912ff203#ed9275189ebdaea22837b9c59deda687912ff203"
+
+[[package]]
+name = "pcsckit"
+version = "0.1.0"
+source = "git+https://github.com/b1tninja-labs/pcsckit?rev=b5244ecefd1f871f5fb9beb146538342d4a8501c#b5244ecefd1f871f5fb9beb146538342d4a8501c"
+dependencies = [
+ "pcsckit-sys",
+]
+
+[[package]]
+name = "pcsckit-sys"
+version = "0.1.0"
+source = "git+https://github.com/b1tninja-labs/pcsckit?rev=b5244ecefd1f871f5fb9beb146538342d4a8501c#b5244ecefd1f871f5fb9beb146538342d4a8501c"
+
+[[package]]
 name = "ybkit"
 version = "0.1.0"
 
@@ -10,5 +28,7 @@ version = "0.1.0"
 name = "ybkit-cli"
 version = "0.1.0"
 dependencies = [
+ "gpgkit",
+ "pcsckit",
  "ybkit",
 ]

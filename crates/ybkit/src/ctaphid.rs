@@ -18,6 +18,15 @@ pub const INIT: u8 = FIRST_PACKET | 0x06;
 pub const KEEPALIVE: u8 = FIRST_PACKET | 0x3b;
 /// `CTAPHID_ERROR`, with the first-packet bit.
 pub const ERROR: u8 = FIRST_PACKET | 0x3f;
+/// `CTAPHID_CBOR`, with the first-packet bit (`§11.2.9.1.2`).
+pub const CBOR: u8 = FIRST_PACKET | 0x10;
+/// The capability flag of a `CTAPHID_INIT` answer that says `CTAPHID_CBOR` is implemented.
+pub const CAPABILITY_CBOR: u8 = 0x04;
+/// Where those flags are in a `CTAPHID_INIT` answer.
+pub const CAPABILITIES_AT: usize = 16;
+/// The `CTAP` command byte of `authenticatorReset` (`fido:ctap-2.3§6.6`), which **destroys every
+/// credential**. It is sent alone as the data of [`CBOR`].
+pub const AUTHENTICATOR_RESET: u8 = 0x07;
 /// Length of the `CTAPHID_INIT` nonce.
 pub const NONCE_LENGTH: usize = 8;
 

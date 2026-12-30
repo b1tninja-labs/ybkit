@@ -404,6 +404,40 @@ and shows it as `iAP detection`.
   read. The value and width the key sent on 2026-12-25 were not recorded, and the key has not been read since.
 - Tags `0x10`, `0x20` and `0x21` are not in that table and stay raw.
 
+## PIN changes and resets from the command line
+
+Read 2026-12-29 for `crates/ybkit-cli` and the standard `PIV` shapes in `crates/ybkit/src/piv`. No implementation
+source was read for a layout: `gpgkit` and `pcsckit` are the owner's libraries, used through their public interfaces.
+
+| Source | Sections | Used for |
+|---|---|---|
+| `nist:sp800-73pt1-5` | §2.2 | the `PIV` `AID` and its right-truncated form |
+| `nist:sp800-73pt2-5` (sha256 as above) | §2.4.3, §3.1.1, §3.2.1, §3.2.2, §3.2.3 | `PIN` padding and `PUK` length, `SELECT`, `CHANGE REFERENCE DATA`, `RESET RETRY COUNTER`, their status words |
+| `yubico:piv-reset`, `piv-verify`, `piv-commands` (§Change Reference Data, §Reset Retry) | the sections named | the reset and its `6985`; any `ASCII` character in a `PIN`; `63Cx` shows at most 15 |
+| `yubico:ykoath` | §SELECT INSTRUCTION, §RESET INSTRUCTION | `OATH` select and reset |
+| `gnupg:openpgp-card` (`2d2652a2bd69`) | §4.3.1, §4.3.3, §4.3.4, §7.1, §7.2.1 to §7.2.4, §7.2.16, §7.2.17, §7.8, §7.9 | default and minimum lengths, `PIN` commands, `TERMINATE DF` and `ACTIVATE FILE`, status words |
+| `fido:ctap-2.3` (`3bdbce1ba4ec`) | §5 (user action timeout), §6.6, §8.2, §11.2.9.1.2, §11.2.9.1.3, §11.2.9.1.7 | `authenticatorReset`, its ten seconds and errors, `CTAPHID_CBOR`, the capability flag, keepalives |
+
+Choices and inferences:
+
+- **`PIV` `PIN`.** The standard allows digits only; Yubico's page allows any `ASCII` character. Printable ones are
+  taken, 6 to 8, padded with `FF` as the standard says.
+- **`PIV` `PUK`.** Exactly 8, the standard's width. Yubico says 6 to 8 but no page read says how a shorter one travels,
+  and a wrong guess would cost a try, so it is refused.
+- **`PIV` status words of `RESET RETRY COUNTER`** are taken from the prose of §3.2.3: its table extracts scrambled.
+- **`PIV` reset is never prepared.** Blocking the `PIN` and `PUK` with wrong guesses is left to the person.
+- **`OpenPGP` before a `PIN` is sent:** the `PIN` status (`C4`) and the `KDF` object (`F9`) are read, and a card
+  wanting a `PIN` block or a derived value is refused, since plain text would count as a wrong `PIN`. `6A88` for `F9`
+  is taken to mean no `KDF`. The objects are parsed by `gpgkit`.
+- **`OpenPGP` wrong `PIN`** answers `6982` (§7.9), which has no count; `C4` is read again to report it.
+- **`OpenPGP` reset** verifies `PW3` when it has tries left, and sends no `PIN` when it is blocked (§7.2.16). A
+  `SELECT` answering `6285` is an application left terminated, and only `ACTIVATE FILE` is sent.
+- **No chaining.** `PIN`s are held to 127 bytes, so every command fits one short `APDU`. `61xx` is followed with
+  `GET RESPONSE` for `OpenPGP` reads only; after a `SELECT` the rest is not wanted.
+- **`FIDO` reset** sends one `authenticatorReset` after asking the person to replug, and waits 60 s at most. That the
+  device keeps its path or instance id across a replug into the same port is an assumption.
+- **Nothing here was run against a key.** Every test uses a fake card or `HID` device.
+
 ## Reading log
 
 | Date | What | Result |
@@ -418,3 +452,4 @@ and shows it as `iAP detection`.
 | 2026-12-23 | Rung 1: `ykoath`, `piv-extensions` and `ykdef` whole; `config-reference` Concepts | identifier tables built; NFC tag conflict still open |
 | 2026-12-27 | the fourteen pages of "Pages read whole on 2026-12-27" | read whole; `OATH` example bytes agree with the code; `HID` reports, `NFC` write tag, `AES` challenge and set-key, retry safety of reads open |
 | 2026-12-27 | `u2f-commands`, Table 1 of "Get device info" | tag `0x0f` named (inferred for the `FIDO` read); `0x10`, `0x20`, `0x21` not listed there |
+| 2026-12-29 | the sections of "PIN changes and resets from the command line" | `PIN` and reset subcommands built over fake devices |

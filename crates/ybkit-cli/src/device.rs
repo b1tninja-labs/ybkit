@@ -9,6 +9,8 @@ use ybkit::management::FIDO_READ_COMMAND;
 const WINDOWS_HID_CLASS: &str = "{4d1e55b2-f16f-11cf-88cb-001111000030}";
 /// Packets of other channels to pass over before giving up.
 const PACKET_LIMIT: usize = 256;
+/// The same while waiting for a touch, when keepalives keep arriving; the clock ends the wait.
+const WAITING_LIMIT: usize = 100_000;
 
 /// Turn a Windows instance id (`HID\VID_…\…`) into the path that opens it; leave a path as it is.
 pub fn path(name: &str) -> String {
@@ -24,18 +26,48 @@ pub fn read_info(
     device: &mut (impl Read + Write),
     nonce: [u8; NONCE_LENGTH],
 ) -> Result<Vec<u8>, String> {
-    send(device, ctaphid::BROADCAST_CHANNEL, ctaphid::INIT, &nonce)?;
-    let channel = loop {
-        let answer = receive(
-            device,
-            &mut Answer::new(ctaphid::BROADCAST_CHANNEL, ctaphid::INIT),
-        )?;
-        if let Some(channel) = ctaphid::init_channel(&answer, nonce).map_err(|e| e.to_string())? {
-            break channel;
-        }
-    };
+    let (channel, _) = open_channel(device, nonce)?;
     send(device, channel, FIDO_READ_COMMAND, &[])?;
-    receive(device, &mut Answer::new(channel, FIDO_READ_COMMAND))
+    let mut answer = Answer::new(channel, FIDO_READ_COMMAND);
+    receive(device, &mut answer, PACKET_LIMIT)
+}
+
+/// Ask for a channel, then send `authenticatorReset`, once. Returns the `CTAP` status byte.
+pub fn reset(device: &mut (impl Read + Write), nonce: [u8; NONCE_LENGTH]) -> Result<u8, String> {
+    let (channel, capabilities) = open_channel(device, nonce)?;
+    if capabilities & ctaphid::CAPABILITY_CBOR == 0 {
+        return Err("this device does not take CTAP2 commands; no reset was sent".to_owned());
+    }
+    let unknown = "Whether the key was reset is unknown";
+    send(
+        device,
+        channel,
+        ctaphid::CBOR,
+        &[ctaphid::AUTHENTICATOR_RESET],
+    )?;
+    let mut answer = Answer::new(channel, ctaphid::CBOR);
+    let answer = receive(device, &mut answer, WAITING_LIMIT)
+        .map_err(|error| format!("{error}. {unknown}"))?;
+    answer
+        .first()
+        .copied()
+        .ok_or_else(|| format!("an empty answer. {unknown}"))
+}
+
+/// The channel the device gives, and its capability flags.
+fn open_channel(
+    device: &mut (impl Read + Write),
+    nonce: [u8; NONCE_LENGTH],
+) -> Result<(u32, u8), String> {
+    send(device, ctaphid::BROADCAST_CHANNEL, ctaphid::INIT, &nonce)?;
+    loop {
+        let mut answer = Answer::new(ctaphid::BROADCAST_CHANNEL, ctaphid::INIT);
+        let answer = receive(device, &mut answer, PACKET_LIMIT)?;
+        if let Some(channel) = ctaphid::init_channel(&answer, nonce).map_err(|e| e.to_string())? {
+            // `init_channel` has checked that there are 17 bytes.
+            return Ok((channel, answer[ctaphid::CAPABILITIES_AT]));
+        }
+    }
 }
 
 /// Write one packet as a `HID` output report: the report number, zero, then the packet.
@@ -48,8 +80,8 @@ fn send(device: &mut impl Write, channel: u32, command: u8, data: &[u8]) -> Resu
         .map_err(|error| format!("cannot write to the device: {error}"))
 }
 
-fn receive(device: &mut impl Read, answer: &mut Answer) -> Result<Vec<u8>, String> {
-    for _ in 0..PACKET_LIMIT {
+fn receive(device: &mut impl Read, answer: &mut Answer, limit: usize) -> Result<Vec<u8>, String> {
+    for _ in 0..limit {
         // Windows puts the report number first; Linux gives the packet alone.
         let mut report = [0; PACKET_LENGTH + 1];
         let count = device
