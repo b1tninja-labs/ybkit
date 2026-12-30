@@ -155,6 +155,13 @@ pub struct Subject {
     pub modulus_length: usize,
 }
 
+/// The `subjectPublicKey` of a `SubjectPublicKeyInfo`, its unused-bits octet taken off.
+pub fn key_bits(info: &[u8]) -> Option<&[u8]> {
+    let mut body = only(info, SEQUENCE)?;
+    take(&mut body, SEQUENCE)?;
+    only(body, BIT_STRING)?.strip_prefix(&[0])
+}
+
 /// Read a `DER` `SubjectPublicKeyInfo` of a kind the card can hold.
 pub fn read_public_key_info(der: &[u8]) -> Option<Subject> {
     let mut body = only(der, SEQUENCE)?;

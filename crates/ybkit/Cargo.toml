@@ -17,11 +17,13 @@ cli = [
     "dep:pcsckit",
     "dep:aes",
     "dep:cbc",
+    "dep:crypto-bigint",
     "dep:des",
     "dep:getrandom",
     "dep:hkdf",
     "dep:hmac",
     "dep:p256",
+    "dep:p384",
     "dep:pbkdf2",
     "dep:sha1",
     "dep:sha2",
@@ -42,15 +44,18 @@ gpgkit = { git = "https://github.com/b1tninja-labs/gpgkit", rev = "ed9275189ebda
 pcsckit = { git = "https://github.com/b1tninja-labs/pcsckit", rev = "b5244ecefd1f871f5fb9beb146538342d4a8501c", optional = true }
 
 # Cryptography (OATH password, FIDO PIN/UV protocols, OpenPGP KDF, PIV management key and
-# certificate digests), from RustCrypto; no primitive is written here. `getrandom` asks the
+# certificate digests and signature checks), from RustCrypto; no primitive is written here.
+# `crypto-bigint`, already part of `p256`, does the `RSA` public-key operation of that check. `getrandom` asks the
 # operating system for random bytes.
 aes = { version = "=0.8.4", features = ["zeroize"], optional = true }
 cbc = { version = "=0.1.2", default-features = false, optional = true }
+crypto-bigint = { version = "=0.5.5", default-features = false, optional = true }
 des = { version = "=0.8.1", features = ["zeroize"], optional = true }
 getrandom = { version = "=0.3.4", optional = true }
 hkdf = { version = "=0.12.4", optional = true }
 hmac = { version = "=0.12.1", optional = true }
-p256 = { version = "=0.13.2", default-features = false, features = ["ecdh"], optional = true }
+p256 = { version = "=0.13.2", default-features = false, features = ["ecdh", "ecdsa"], optional = true }
+p384 = { version = "=0.13.1", default-features = false, features = ["ecdsa"], optional = true }
 pbkdf2 = { version = "=0.12.2", default-features = false, features = ["hmac"], optional = true }
 sha1 = { version = "=0.10.6", optional = true }
 sha2 = { version = "=0.10.9", optional = true }

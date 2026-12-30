@@ -816,49 +816,98 @@ fn delete_puts_an_empty_object_and_the_attestation_object_holds_the_certificate_
 
 /// `CN=A`.
 const NAME: &str = "30 0c 31 0a 30 08 06 03 550403 0c 01 41";
-/// An invented `ECDSA` signature.
-const SIGNATURE: &str = "30 06 02 01 01 02 01 02";
+/// A `P-256` key pair made from an invented scalar, for signatures that verify.
+fn signing_key(scalar: u8) -> p256::ecdsa::SigningKey {
+    p256::ecdsa::SigningKey::from_slice(&[scalar; 32]).unwrap()
+}
+
+fn signing_point(scalar: u8) -> Vec<u8> {
+    let key = signing_key(scalar);
+    key.verifying_key()
+        .to_encoded_point(false)
+        .as_bytes()
+        .to_vec()
+}
+
+fn signing_info(scalar: u8) -> Vec<u8> {
+    cat(&[
+        &h("30 59 30 13 06 07 2a8648ce3d0201 06 08 2a8648ce3d030107 03 42 00"),
+        &signing_point(scalar),
+    ])
+}
+
+/// The `DER` signature of that key over a `SHA-256` digest.
+fn signature_of(scalar: u8, digest: &[u8]) -> Vec<u8> {
+    use p256::ecdsa::signature::hazmat::PrehashSigner;
+    let signature: p256::ecdsa::Signature = signing_key(scalar).sign_prehash(digest).unwrap();
+    signature.to_der().as_bytes().to_vec()
+}
+
+/// `GENERAL AUTHENTICATE` over `digest` in `slot`, answered with `signature`.
+fn signs(script: Script, slot: u8, digest: &[u8], signature: &[u8]) -> Script {
+    let answer = x509::tlv(0x7c, &[&x509::tlv(0x82, &[signature])]);
+    let command = cat(&[
+        &[0, 0x87, 0x11, slot, 0x26],
+        &h("7c 24 82 00 81 20"),
+        digest,
+        &h("00"),
+    ]);
+    script.step(command, ok(&answer))
+}
+
+/// `PUT DATA` of `data`, in the parts it takes.
+fn put(mut script: Script, data: &[u8]) -> Script {
+    let parts: Vec<&[u8]> = data.chunks(255).collect();
+    for (at, part) in parts.iter().enumerate() {
+        let class = if at + 1 < parts.len() { 0x10 } else { 0 };
+        let header = [class, 0xdb, 0x3f, 0xff, u8::try_from(part.len()).unwrap()];
+        script = script.step(cat(&[&header, part]), OK.to_vec());
+    }
+    script
+}
+
+/// The body of the certificate `CN=A` for one day from [`NOW`], serial all `ff`.
+fn certificate_body(info: &[u8]) -> Vec<u8> {
+    x509::tlv(
+        0x30,
+        &[
+            &h("02 10 7f ffffffffffffffffffffffffffffff"),
+            &h("30 0a 06 08 2a8648ce3d040302"),
+            &h(NAME),
+            // 2001-09-09 01:46:40 and a day later, as `UTCTime`.
+            &h("30 1e 17 0d"),
+            b"010909014640Z",
+            &h("17 0d"),
+            b"010910014640Z",
+            &h(NAME),
+            info,
+        ],
+    )
+}
+
+fn signed(body: &[u8], signature: &[u8]) -> Vec<u8> {
+    let algorithm = h("30 0a 06 08 2a8648ce3d040302");
+    x509::tlv(
+        0x30,
+        &[body, &algorithm, &x509::tlv(0x03, &[&[0], signature])],
+    )
+}
 
 #[test]
 fn a_self_signed_certificate_is_signed_after_the_pin_and_stored() {
-    let body = cat(&[
-        &h("30 81 b5 02 10 7f ffffffffffffffffffffffffffffff"),
-        &h("30 0a 06 08 2a8648ce3d040302"),
-        &h(NAME),
-        // 2001-09-09 01:46:40 and a day later, as `UTCTime`.
-        &h("30 1e 17 0d"),
-        b"010909014640Z",
-        &h("17 0d"),
-        b"010910014640Z",
-        &h(NAME),
-        &p256_info(),
-    ]);
+    let body = certificate_body(&signing_info(0x11));
     let digest = Sha256::digest(&body);
-    let signature = h(SIGNATURE);
-    let certificate = cat(&[
-        &h("30 81 cf"),
-        &body,
-        &h("30 0a 06 08 2a8648ce3d040302 03 09 00"),
-        &signature,
-    ]);
-    let found = cat(&[&h("01 01 11 04 43 86 41"), &point()]);
+    let signature = signature_of(0x11, &digest);
+    let certificate = signed(&body, &signature);
+    let found = cat(&[&h("01 01 11 04 43 86 41"), &signing_point(0x11)]);
     let script = Script::open([5, 7, 4])
         .step(h("00 f7 00 9a"), ok(&found))
         .unlock()
         .step(h("00 f7 00 80"), ok(&h("01 01 ff 06 02 03 03")))
-        .step(h("00 20 00 80 08 32 34 36 38 30 32 ff ff"), OK.to_vec())
-        .step(
-            cat(&[&h("00 87 11 9a 26 7c 24 82 00 81 20"), &digest, &h("00")]),
-            ok(&cat(&[&h("7c 0a 82 08"), &signature])),
-        )
-        .step(
-            cat(&[
-                &h("00 db 3f ff e2 5c 03 5fc105 53 81 da 70 81 d2"),
-                &certificate,
-                &h("71 01 00 fe 00"),
-            ]),
-            OK.to_vec(),
-        );
+        .step(h("00 20 00 80 08 32 34 36 38 30 32 ff ff"), OK.to_vec());
+    let content = cat(&[&x509::tlv(0x70, &[&certificate]), &h("71 01 00 fe 00")]);
+    let data = cat(&[&h("5c 03 5fc105"), &x509::tlv(0x53, &[&content])]);
+    let script = put(signs(script, 0x9a, &digest, &signature), &data);
     let mut fake = Fake {
         random: [vec![0xff; 16]].into(),
         ..Fake::default()
@@ -874,26 +923,56 @@ fn a_self_signed_certificate_is_signed_after_the_pin_and_stored() {
 }
 
 #[test]
-fn a_request_is_signed_with_the_pin_and_no_management_key() {
-    let body = cat(&[&h("30 6e 02 01 00"), &h(NAME), &p256_info(), &h("a0 00")]);
+fn a_public_key_file_of_another_key_overwrites_nothing_before_5_3() {
+    // The slot signs with one key; the file holds another.
+    let file = pem::encode_as("PUBLIC KEY", &signing_info(0x22)).into_bytes();
+    let body = certificate_body(&signing_info(0x22));
     let digest = Sha256::digest(&body);
-    let signature = h(SIGNATURE);
-    let signing = |script: Script| {
-        script
-            .step(h("00 20 00 80 08 32 34 36 38 30 32 ff ff"), OK.to_vec())
-            .step(
-                cat(&[&h("00 87 11 9e 26 7c 24 82 00 81 20"), &digest, &h("00")]),
-                ok(&cat(&[&h("7c 0a 82 08"), &signature])),
-            )
+    let script = Script::open([5, 2, 4])
+        .authenticate(3, TDES_PLAIN, TDES_OUT)
+        .step(h("00 20 00 80 08 32 34 36 38 30 32 ff ff"), OK.to_vec());
+    let script = signs(script, 0x9a, &digest, &signature_of(0x11, &digest));
+    let mut fake = Fake {
+        random: [vec![0xff; 16]].into(),
+        file: file.clone(),
+        ..Fake::default()
     };
-    let request = cat(&[
-        &h("30 81 87"),
-        &body,
-        &h("30 0a 06 08 2a8648ce3d040302 03 09 00"),
-        &signature,
+    let line = "piv certificates generate 9a pub --subject CN=A --valid-days 1";
+    let typed = ["OVERWRITE-CERTIFICATE", TDES_KEY, PIN];
+    let error = exact(line, &typed, &script, &mut fake).unwrap_err();
+    assert!(error.contains("does not verify"), "{error}");
+
+    let body = cat(&[
+        &h("30 6e 02 01 00"),
+        &h(NAME),
+        &signing_info(0x22),
+        &h("a0 00"),
     ]);
-    let expected = pem::encode_as("CERTIFICATE REQUEST", &request);
-    let found = cat(&[&h("01 01 11 04 43 86 41"), &point()]);
+    let digest = Sha256::digest(&body);
+    let script =
+        Script::open([5, 2, 4]).step(h("00 20 00 80 08 32 34 36 38 30 32 ff ff"), OK.to_vec());
+    let script = signs(script, 0x9e, &digest, &signature_of(0x11, &digest));
+    let line = "piv certificates request 9e pub --subject CN=A";
+    let error = exact(line, &[PIN], &script, &mut with_file(file)).unwrap_err();
+    assert!(error.contains("does not verify"), "{error}");
+}
+
+#[test]
+fn a_request_is_signed_with_the_pin_and_no_management_key() {
+    let body = cat(&[
+        &h("30 6e 02 01 00"),
+        &h(NAME),
+        &signing_info(0x11),
+        &h("a0 00"),
+    ]);
+    let digest = Sha256::digest(&body);
+    let signature = signature_of(0x11, &digest);
+    let signing = |script: Script| {
+        let script = script.step(h("00 20 00 80 08 32 34 36 38 30 32 ff ff"), OK.to_vec());
+        signs(script, 0x9e, &digest, &signature)
+    };
+    let expected = pem::encode_as("CERTIFICATE REQUEST", &signed(&body, &signature));
+    let found = cat(&[&h("01 01 11 04 43 86 41"), &signing_point(0x11)]);
     let new = signing(
         Script::open([5, 7, 4])
             .step(h("00 f7 00 9e"), ok(&found))
@@ -905,9 +984,52 @@ fn a_request_is_signed_with_the_pin_and_no_management_key() {
     // Before 5.3 the key comes from the file alone.
     let old = signing(Script::open([5, 2, 4]));
     let line = "piv certificates request 9e pub.pem --subject CN=A";
-    let file = pem::encode_as("PUBLIC KEY", &p256_info()).into_bytes();
+    let file = pem::encode_as("PUBLIC KEY", &signing_info(0x11)).into_bytes();
     let text = exact(line, &[PIN], &old, &mut with_file(file)).unwrap();
     assert_eq!(text, expected);
+}
+
+#[test]
+fn a_signature_is_checked_for_each_kind_of_key() {
+    use super::certs::verifies;
+    let subject = |der: &[u8]| x509::read_public_key_info(der).unwrap();
+    // `PKCS #1 v1.5` with `SHA-256` over `abc`, by a 1024-bit key made for this test and thrown
+    // away.
+    let modulus = h(
+        "c9d6778b61f74e407c2e57382d8820319c23eb3a5693d0afe383217f923e246e\
+                     2320c93f93648815cd120f2178e9a65643a480e78a3c5531f5bbfec216b7923d\
+                     1c4e309df396004c981ad6828b0591001c51753b43a01db58f9e7b91c75e54a9\
+                     6325beb47134fbeaa70f8deece21b997b72895f01289759b414b00e3da4e1a11",
+    );
+    let signature = h(
+        "19308875d5d611efdde4c5eaa84fd0274f0a9d03478bc73a79b23dba353578a3\
+                       23c0ff626ade13f671e33f5f908b14849fd3e7ce71be4bfe466e943425ce4c8b\
+                       da12d8fea75b40bd83264f080eec1f707cbb58851bd8ec88221e199fe4a5091e\
+                       737c12ea59a53734afa5a4a81b09e21b2af2bdf3f6239f6714c7cbd7018754d1",
+    );
+    let sequence = |parts: &[&[u8]]| x509::tlv(0x30, parts);
+    let algorithm = h("30 0d 06 09 2a864886f70d010101 05 00");
+    let key = sequence(&[&x509::integer(&modulus), &h("02 03 010001")]);
+    let rsa = subject(&sequence(&[&algorithm, &x509::tlv(0x03, &[&[0], &key])]));
+    assert!(verifies(&rsa, b"abc", &signature));
+    assert!(!verifies(&rsa, b"abd", &signature));
+    let mut other = signature.clone();
+    other[100] ^= 1;
+    assert!(!verifies(&rsa, b"abc", &other));
+    assert!(!verifies(&rsa, b"abc", &[0xff; 128]));
+
+    let p384 = |scalar: u8| {
+        use p384::ecdsa::signature::hazmat::PrehashSigner;
+        let key = p384::ecdsa::SigningKey::from_slice(&[scalar; 48]).unwrap();
+        let point = key.verifying_key().to_encoded_point(false);
+        let signature: p384::ecdsa::Signature = key.sign_prehash(&Sha384::digest(b"abc")).unwrap();
+        let algorithm = h("30 10 06 07 2a8648ce3d0201 06 05 2b81040022");
+        let info = sequence(&[&algorithm, &x509::tlv(0x03, &[&[0], point.as_bytes()])]);
+        (info, signature.to_der().as_bytes().to_vec())
+    };
+    let ((info, signature), (_, other)) = (p384(0x11), p384(0x22));
+    assert!(verifies(&subject(&info), b"abc", &signature));
+    assert!(!verifies(&subject(&info), b"abc", &other));
 }
 
 #[test]

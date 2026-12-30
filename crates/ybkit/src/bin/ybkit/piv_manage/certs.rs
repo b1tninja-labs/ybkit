@@ -3,6 +3,9 @@
 //! `yubico:piv-commands` ("Get Data", "Encoded certificate"). Making one signs with the slot's key
 //! through `GENERAL AUTHENTICATE` (`sp800-73pt2-5§3.2.4`, `§A.3`, `§A.4.1`).
 
+use crypto_bigint::modular::runtime_mod::{DynResidue, DynResidueParams};
+use crypto_bigint::{Encoding, U64, U4096};
+use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use sha2::{Digest, Sha256, Sha384};
 use ybkit::Command;
 use ybkit::piv::{KeyAlgorithm, SLOT_ATTESTATION};
@@ -223,7 +226,7 @@ fn read_public_key(file: &[u8]) -> Option<Subject> {
 }
 
 /// The public key of the slot: the card's from 5.3, which a file given must agree with; before
-/// that the file's, which nothing here can check.
+/// that the file's, which only the signature can check ([`verifies`]).
 fn public_key(
     card: &mut dyn Transmit,
     version: [u8; 3],
@@ -282,6 +285,59 @@ pub fn to_be_signed(subject: &Subject, body: &[u8]) -> Vec<u8> {
     }
 }
 
+/// The bytes of a number of up to 4096 bits.
+fn number(magnitude: &[u8]) -> Option<U4096> {
+    let start = magnitude.iter().take_while(|&&byte| byte == 0).count();
+    let magnitude = &magnitude[start..];
+    let mut bytes = [0; U4096::BYTES];
+    let at = bytes.len().checked_sub(magnitude.len())?;
+    bytes[at..].copy_from_slice(magnitude);
+    Some(U4096::from_be_slice(&bytes))
+}
+
+/// `RSAVP1` (`RFC 8017` §5.2.2): whether `signature` to the public exponent is `block`.
+fn rsa_verifies(key: &[u8], signature: &[u8], block: &[u8]) -> Option<bool> {
+    let mut values = x509::only(key, x509::SEQUENCE)?;
+    let modulus = number(x509::take(&mut values, x509::INTEGER)?)?;
+    let exponent = number(x509::take(&mut values, x509::INTEGER)?)?;
+    let (signature, block) = (number(signature)?, number(block)?);
+    let bits = exponent.bits_vartime();
+    // Montgomery arithmetic needs an odd modulus, and the signature must be below it.
+    if modulus.to_be_bytes()[U4096::BYTES - 1] & 1 == 0 || signature >= modulus || bits > 64 {
+        return Some(false);
+    }
+    let mut low = [0; U64::BYTES];
+    low.copy_from_slice(&exponent.to_be_bytes()[U4096::BYTES - U64::BYTES..]);
+    let params = DynResidueParams::new(&modulus);
+    let result =
+        DynResidue::new(&signature, params).pow_bounded_exp(&U64::from_be_slice(&low), bits);
+    Some(result.retrieve() == block)
+}
+
+/// Whether `signature` is one the key of `subject` made over `body`.
+pub fn verifies(subject: &Subject, body: &[u8], signature: &[u8]) -> bool {
+    let Some(key) = x509::key_bits(&subject.info) else {
+        return false;
+    };
+    let digest = to_be_signed(subject, body);
+    match subject.algorithm {
+        KeyAlgorithm::EccP256 => p256::ecdsa::VerifyingKey::from_sec1_bytes(key)
+            .and_then(|key| {
+                key.verify_prehash(&digest, &p256::ecdsa::Signature::from_der(signature)?)
+            })
+            .is_ok(),
+        KeyAlgorithm::EccP384 => p384::ecdsa::VerifyingKey::from_sec1_bytes(key)
+            .and_then(|key| {
+                key.verify_prehash(&digest, &p384::ecdsa::Signature::from_der(signature)?)
+            })
+            .is_ok(),
+        _ => {
+            signature.len() == subject.modulus_length
+                && rsa_verifies(key, signature, &digest) == Some(true)
+        }
+    }
+}
+
 /// `GENERAL AUTHENTICATE` with the slot's key over `body`.
 fn signature(
     card: &mut dyn Transmit,
@@ -309,15 +365,23 @@ fn signature(
         KeyAlgorithm::EccP256 | KeyAlgorithm::EccP384 => pem::is_sequence(signature),
         _ => signature.len() == subject.modulus_length,
     };
-    if fits {
-        Ok(signature.to_vec())
-    } else {
-        Err(bad())
+    if !fits {
+        return Err(bad());
     }
+    // Before 5.3 the public key is only the one of the file given, so this is what shows that it
+    // is the slot's, before anything is stored under it.
+    if !verifies(subject, body, signature) {
+        return Err(
+            "sign: the signature does not verify against the public key, so that is not the key \
+             in the slot; nothing was written"
+                .to_owned(),
+        );
+    }
+    Ok(signature.to_vec())
 }
 
 /// A self-signed certificate for `days`, stored in the slot's object, or with no days a
-/// certification request. The signature is not verified here.
+/// certification request. The card's signature is verified against the public key first.
 pub fn sign(
     slot: u8,
     public_key_file: Option<&str>,
