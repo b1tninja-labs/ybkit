@@ -241,6 +241,27 @@ command can set another. `otp` and `ccid` alone are never offered. The challenge
 unless given); auto-eject is left off, and touch eject is not offered. The bytes are put together from several of
 Yubico's pages and have not been tried on a key (`docs/sources.md`).
 
+## YubiHSM Auth
+
+    ybkit hsmauth info --reader <name>
+    ybkit hsmauth credentials list --reader <name>
+    ybkit hsmauth credentials symmetric <label> [--touch] --reader <name>
+    ybkit hsmauth credentials delete <label> --reader <name>
+    ybkit hsmauth access change-management-key --reader <name>
+    ybkit hsmauth reset --reader <name>
+
+`info` shows the applet version (firmware 5.4.3 and later have the application) and the management key tries left;
+`list` shows each credential with the tries left for its password. `symmetric` stores an `AES-128` credential from the
+`ENC` key, `MAC` key and credential password you type, `delete` erases one, and `reset` erases all of them and puts the
+management key back to sixteen zero bytes. Each write asks for a word first (`ADD-CREDENTIAL`, `DELETE-CREDENTIAL`,
+`CHANGE-MANAGEMENT-KEY`, `ERASE-HSMAUTH`) and is sent once. Keys and passwords are 32 hexadecimal digits on standard
+input, **visible as you type**; `default` means the factory management key.
+
+**Eight wrong management keys in a row block it**, and only `reset` clears that. The tries left are shown before the key
+is asked for, and nothing is sent with a key when none are left. A credential password is 16 bytes here: how `ykman`
+turns typed text into those bytes is in no page read, so use the same hexadecimal wherever the credential is used. Not
+built: derived and asymmetric credentials, and changing a credential password. Tested against fake devices only.
+
 ## Security Domain
 
     ybkit sd info --reader <name>

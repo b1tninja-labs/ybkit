@@ -3,8 +3,8 @@
 //! Today: the identifiers each interface uses, management device information and configuration data,
 //! `OATH` commands and responses, `OTP` status and slot configuration,
 //! the Security Domain's `GET DATA`,
-//! Yubico's `PIV` commands and `OpenPGP` additions, the `U2F` `PIN` of the `YubiKey` 4 `FIPS` series, and an
-//! emulated device.
+//! `YubiHSM` Auth commands, Yubico's `PIV` commands and `OpenPGP` additions, the `U2F` `PIN` of the
+//! `YubiKey` 4 `FIPS` series, and an emulated device.
 //! No I/O. Every module names the `primarysource` pages its values were read from; `docs/sources.md` records them.
 
 mod codes;
@@ -12,6 +12,7 @@ mod command;
 pub mod ctaphid;
 pub mod emulated;
 mod error;
+pub mod hsmauth;
 pub mod management;
 pub mod oath;
 pub mod openpgp;

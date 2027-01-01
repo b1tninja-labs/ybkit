@@ -121,7 +121,7 @@ fn parse_slot<'w, 'a>(words: &'w [&'a str]) -> Option<(ConfigSlot, u8, &'w [&'a 
 }
 
 /// Hexadecimal, spaces allowed. The bytes can be a secret, so they are wiped when dropped.
-fn unhex(text: &str) -> Option<Zeroizing<Vec<u8>>> {
+pub fn unhex(text: &str) -> Option<Zeroizing<Vec<u8>>> {
     // Room for all of it at once, so that no copy is left behind by growing.
     let mut bytes = Zeroizing::new(Vec::with_capacity(text.len() / 2));
     let mut high = None;

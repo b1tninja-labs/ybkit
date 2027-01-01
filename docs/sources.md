@@ -817,6 +817,41 @@ answer that is not the basic structure of §11.3.3.1.1 is shown as hexadecimal; 
 followed with `GET RESPONSE` as `info` does. The certificate store (`BF21`) is not read: no page gives the data that
 names the key. **Not built:** any Security Domain write or reset, whose encodings are in no page read.
 
+## YubiHSM Auth from the command line
+
+Read 2027-01-01 for `crates/ybkit/src/hsmauth.rs` and `crates/ybkit/src/bin/ybkit/hsmauth.rs`: the `yubico` pages
+`hsmauth-commands`, `hsmauth-add-credential`, `hsmauth-delete-credential`, `hsmauth-list-credentials`,
+`hsmauth-change-mgmt-key`, `hsmauth-mgmt-key-retries`, `hsmauth-version`, `hsmauth-reset` and `hsmauth-session-keys`.
+
+**One value from source, an owner-approved exception to the clean-room rule.** No documentation page read gives the
+applet identifier. On 2027-01-01 the owner approved reading exactly that one value from Yubico's rendered source view,
+<https://developers.yubico.com/yubikey-manager/API_Documentation/_modules/yubikit/core/smartcard.html>, class `AID`:
+`HSMAUTH = bytes.fromhex("a000000527210701")`. The value was handed to the agent that built this; it did not open the
+page, and no other source code was read.
+
+Where the pages disagree with themselves, the tag tables are followed:
+
+- `hsmauth-change-mgmt-key` gives `Lc` as `20`, but its table is two `7B` entries of 16 bytes, which is 36 (`24`).
+  `Lc` is the length of what the table describes.
+- The example of `hsmauth-add-credential` ends its byte array `74 01 00`; its table and its notated lines give the
+  touch flag tag `7A`, which is sent. The same example's `Lc` (`4c`) is not the length of its data, and its `MAC` key
+  is 12 bytes under a length of 16.
+- The same page's add example sends the label `abc` with no zero byte; the list example returns `abc` followed by one.
+  None is sent, and one is dropped from a listed label.
+- `hsmauth-change-mgmt-key` lists `6983`, "a credential with that label already exists", among its failures. It is
+  explained only after adding.
+
+Choices and inferences:
+
+- `SELECT` is `00 A4 04 00 08` and the identifier, the form of the other applets.
+- `version`, the retry count and the list are sent with no `Le`, as the tables say.
+- A list answered with `61xx` is continued with `GET RESPONSE` (`00 C0 00 00`). No page says how a long list is split.
+- The only key type in the pages is `26`, `AES-128`; another is listed by its byte.
+- A credential password is "byte array" of 16 bytes. It is typed as hexadecimal; no page says how text becomes it.
+
+Looked for and not served (searches of the `yubico` collection): how a password is turned into `ENC` and `MAC` keys,
+any asymmetric credential, changing a credential password. None is built. Nothing was run against a key.
+
 ## Reading log
 
 | Date | What | Result |
@@ -838,6 +873,7 @@ names the key. **Not built:** any Security Domain write or reset, whose encoding
 | 2026-12-29 | the sections of "PIV management from the command line" | `PIV` management, key, certificate and object subcommands built over fake devices |
 | 2026-12-29 | the sections of "FIDO writes, the Bio reset and named OATH codes" | `FIDO` settings, credential deletion, fingerprints, `config reset` and named `OATH` codes built over fake devices |
 | 2026-12-29 | `u2f-set-pin`, `u2f-fips-mode`, `otp-static-password`, `otp-scan-code-map` and the `FIDO` sections of "NFC applications, the U2F PIN and static passwords" | `config nfc` and the `U2F` `PIN` built, both with inferences; `static` left out |
+| 2027-01-01 | the sections of "YubiHSM Auth from the command line"; one value from Yubico's source view, owner-approved | `hsmauth` subcommands built over fake devices; derived and asymmetric credentials left out |
 
 ## Checks on what is stored and typed
 

@@ -159,10 +159,17 @@ inferred bytes are listed in `docs/sources.md`, "PIV management from the command
 
 | `ykman` | `ybkit` | Status |
 |---|---|---|
-| `hsmauth info`, `reset`, `access change-management-password` | | needs a specification |
-| `hsmauth credentials list`, `generate`, `import`, `export`, `symmetric`, `derive`, `change-password`, `delete` | | needs a specification |
-| `sd info` | done |
-| `sd reset`, `sd keys generate`, `import`, `export`, `delete`, `set-allowlist` | needs a specification |
+| `hsmauth info` | `hsmauth info --reader` | done: version and management key tries left |
+| `hsmauth reset` | `hsmauth reset --reader` | done: asks `ERASE-HSMAUTH` |
+| `hsmauth access change-management-password` | `hsmauth access change-management-key --reader` | done: a 16-byte key as hexadecimal, not a password; no `--generate` |
+| `hsmauth credentials list` | `hsmauth credentials list --reader` | done: with each credential's password tries left |
+| `hsmauth credentials symmetric` (`--touch`) | `hsmauth credentials symmetric <label> --reader` | done: `ENC` and `MAC` keys and the credential password as 32 hexadecimal digits; no `--generate` |
+| `hsmauth credentials delete` | `hsmauth credentials delete <label> --reader` | done: the whole label as listed; one with unprintable characters cannot be named |
+| `hsmauth credentials derive` | | needs a specification: no served page gives the derivation |
+| `hsmauth credentials generate`, `import`, `export` | | needs a specification: no served page gives an asymmetric credential |
+| `hsmauth credentials change-password` | | needs a specification: no served page gives the command |
+| `sd info` | `sd info --reader` | done |
+| `sd reset`, `sd keys generate`, `import`, `export`, `delete`, `set-allowlist` | | needs a specification |
 
 ## Transports ybkit lacks
 

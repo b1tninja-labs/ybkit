@@ -18,7 +18,8 @@ use crate::fido::config::Change;
 use crate::fido::manage::Fingerprints;
 use crate::pcsc::Transmit;
 use crate::{
-    config, device, fido, info, oath, oath_accounts, openpgp, otp_write, piv, piv_manage, sd,
+    config, device, fido, hsmauth, info, oath, oath_accounts, openpgp, otp_write, piv, piv_manage,
+    sd,
 };
 
 /// The lines of the usage text for these commands.
@@ -91,6 +92,13 @@ pub const USAGE: &str = "  ybkit readers
   ybkit fido config enable-ep-attestation                    --device <...>   (until a reset)
   ybkit fido fingerprints list|add <name>|delete <id>|rename <id> <name>       --device <...>
                                            (never tried on a fingerprint key)
+  ybkit hsmauth info       --reader <name>
+  ybkit hsmauth reset      --reader <name>         (ERASES every YubiHSM Auth credential)
+  ybkit hsmauth credentials list                             --reader <name>
+  ybkit hsmauth credentials symmetric <label> [--touch]      --reader <name>
+  ybkit hsmauth credentials delete <label as listed>         --reader <name>
+  ybkit hsmauth access change-management-key                 --reader <name>
+                                           (keys and passwords: 32 hex digits on standard input)
   ybkit config reset --reader <name>       (Bio Multi-protocol only: ERASES FIDO AND PIV)
   ybkit otp chalresp <1|2> --reader <name> [--generate] [--touch] [--full-challenge]
                                            [<access code options>]  (overwrites the slot)
@@ -214,6 +222,9 @@ pub fn run(args: &[&str], host: &mut impl Host) -> Result<String, String> {
         ] if !reader.is_empty() => {
             let wanted = codes_wanted(words).ok_or_else(usage)?;
             info::oath_code(reader, wanted, host)
+        }
+        ["hsmauth", ref words @ .., "--reader", reader] if !reader.is_empty() => {
+            hsmauth::run(words, reader, host)
         }
         ["sd", "info", "--reader", reader] if !reader.is_empty() => sd::info(reader, host),
         ["otp", "info", "--reader", reader] if !reader.is_empty() => info::otp(reader, host),

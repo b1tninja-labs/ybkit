@@ -13,6 +13,7 @@ mod crypto;
 mod date;
 mod device;
 mod fido;
+mod hsmauth;
 mod info;
 mod names;
 mod oath;
@@ -50,7 +51,7 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
         [
-            "readers" | "openpgp" | "piv" | "oath" | "otp" | "sd" | "fido" | "config",
+            "readers" | "openpgp" | "piv" | "oath" | "otp" | "sd" | "fido" | "config" | "hsmauth",
             ..,
         ]
         | ["info", "--reader", ..] => admin::run(&args, &mut System).map(|line| line + "\n"),

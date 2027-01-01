@@ -738,3 +738,6 @@ fn a_command_is_built_in_one_buffer() {
 
 #[path = "mode_sd_tests.rs"]
 mod mode_sd;
+
+#[path = "hsmauth_tests.rs"]
+mod hsmauth;
