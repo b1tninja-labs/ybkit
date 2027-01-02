@@ -38,6 +38,28 @@ fn device_info_over_ccid_selects_otp_and_reads_slot_13() {
     assert!(text.contains("12345"), "{text}");
 }
 
+const MANAGEMENT_SELECT: &[u8] = &[0, 0xa4, 4, 0, 8, 0xa0, 0, 0, 5, 0x27, 0x47, 0x11, 0x17];
+
+#[test]
+fn device_info_without_an_otp_applet_is_read_from_the_management_application() {
+    let info = [9, 0x02, 4, 0, 0, 0x30, 0x39, 0x0a, 1, 0, 0x90, 0x00];
+    let mut fake = Fake::new(&[], &[&[0x6a, 0x82], OK, &info]);
+    let text = go("info --reader R", &mut fake).unwrap();
+    assert_eq!(
+        fake.sent(),
+        [OTP_SELECT, MANAGEMENT_SELECT, &[0, 0x1d, 0, 0]]
+    );
+    assert!(text.contains("12345"), "{text}");
+}
+
+#[test]
+fn device_info_stops_when_the_otp_select_fails_any_other_way() {
+    let mut fake = Fake::new(&[], &[&[0x69, 0x85]]);
+    let error = go("info --reader R", &mut fake).unwrap_err();
+    assert!(error.contains("6985"), "{error}");
+    assert_eq!(fake.sent(), [OTP_SELECT]);
+}
+
 #[test]
 fn otp_info_reads_the_status_and_nothing_else() {
     let mut fake = Fake::new(&[], &[OK, &[5, 7, 4, 3, 0x05, 0x00, 0x90, 0x00]]);

@@ -6,7 +6,7 @@
 use std::fmt::Write as _;
 use std::num::NonZeroU64;
 
-use ybkit::management::read::DeviceInfo;
+use ybkit::management::{self, read::DeviceInfo};
 use ybkit::oath::command::Form;
 use ybkit::oath::response::{Listed, Outcome};
 use ybkit::oath::{Kind, response};
@@ -24,6 +24,8 @@ use crate::report;
 const PARTS: usize = 64;
 /// The period of a `TOTP` credential whose name gives none (`RFC 6238` §5.2).
 const DEFAULT_PERIOD: u64 = 30;
+/// The status word of a `SELECT` that found no such application.
+const NOT_FOUND: u16 = 0x6a82;
 /// `GET RESPONSE` as the examples of `yubico:piv-metadata` send it.
 const PIV_MORE: [u8; 4] = [0x00, 0xc0, 0x00, 0x00];
 
@@ -61,24 +63,30 @@ fn expect(
 
 /// The `AID` of the `OTP` applet, selected as the examples of `yubico:otp-read-status` do.
 fn select_otp() -> Result<Vec<u8>, String> {
-    apdu(
-        &ybkit::Command {
-            cla: 0x00,
-            ins: 0xa4,
-            p1: 0x04,
-            p2: 0x00,
-            data: otp::AID.to_vec(),
-        },
-        false,
-    )
+    apdu(&select_command(&otp::AID), false)
+}
+
+/// `SELECT` by application identifier.
+fn select_command(aid: &[u8]) -> ybkit::Command {
+    ybkit::Command {
+        cla: 0x00,
+        ins: 0xa4,
+        p1: 0x04,
+        p2: 0x00,
+        data: aid.to_vec(),
+    }
 }
 
 /// `SELECT` the `OTP` applet and read the device information through it (`yubico:get-device-info`).
 /// Nothing else is sent.
 pub fn read(card: &mut dyn Transmit) -> Result<DeviceInfo, String> {
     select(card, &select_otp()?, "OTP")?;
-    let request = apdu(&read_device_info(), false)?;
-    match exchange(card, &request, "read device information")? {
+    read_selected(card, &apdu(&read_device_info(), false)?)
+}
+
+/// Send the device-information read to the application already selected.
+fn read_selected(card: &mut dyn Transmit, request: &[u8]) -> Result<DeviceInfo, String> {
+    match exchange(card, request, "read device information")? {
         (data, 0x9000) => {
             DeviceInfo::parse(&data).map_err(|error| format!("cannot read the answer: {error}"))
         }
@@ -88,10 +96,38 @@ pub fn read(card: &mut dyn Transmit) -> Result<DeviceInfo, String> {
     }
 }
 
-/// `info`: what the device reports of itself.
+/// `SELECT` the management application (`yubico:bio-mpe§OpenSC example`) and read the device
+/// information through it (`yubico:config-reference§Reading Information`, `INS 1D`). The guide gives
+/// no `P1` or `P2`: `00 00` is an inference (`docs/sources.md`).
+fn read_management(card: &mut dyn Transmit) -> Result<DeviceInfo, String> {
+    let open = apdu(&select_command(&management::AID), false)?;
+    select(card, &open, "management")?;
+    let command = ybkit::Command {
+        cla: 0x00,
+        ins: management::CCID_READ_INS,
+        p1: 0x00,
+        p2: 0x00,
+        data: Vec::new(),
+    };
+    read_selected(card, &apdu(&command, false)?)
+}
+
+/// `info`: what the device reports of itself, through the `OTP` applet, or through the management
+/// application when the key has no `OTP` applet to select.
 pub fn device(reader: &str, host: &mut impl Host) -> Result<String, String> {
+    let open = select_otp()?;
+    let request = apdu(&read_device_info(), false)?;
     host.with_card(reader, &mut |card| {
-        Ok(report::render(&read(card)?).trim_end().to_owned())
+        let info = match exchange(card, &open, "SELECT OTP")?.1 {
+            0x9000 | 0x6100..=0x61ff => read_selected(card, &request)?,
+            NOT_FOUND => read_management(card)?,
+            word => {
+                return Err(format!(
+                    "SELECT OTP: the card answered {word:04X}; nothing else was sent"
+                ));
+            }
+        };
+        Ok(report::render(&info).trim_end().to_owned())
     })
 }
 

@@ -27,7 +27,7 @@ A row that names two needs has both.
 
 | `ykman` | `ybkit` | Status | Note |
 |---|---|---|---|
-| `info` | `info --device`, `info --reader` | done | the `CCID` read goes through the OTP application, so needs it (firmware 4.1) |
+| `info` | `info --device`, `info --reader` | done | `CCID`: through the OTP application, or the management application when there is no OTP applet (`P1 P2` inferred) |
 | `info --check-fips` | | needs a specification | YubiKey 4 FIPS only |
 | `list`, `list --serials` | | needs a transport | no enumeration of USB devices |
 | `list --readers` | `readers` | done | |

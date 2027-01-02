@@ -5,7 +5,8 @@
 //!
 //! This module builds nothing that changes a device. The read carries no data: it is
 //! [`CCID_READ_INS`](super::CCID_READ_INS), [`OTP_READ_SLOT`](super::OTP_READ_SLOT) or
-//! [`FIDO_READ_COMMAND`](super::FIDO_READ_COMMAND). The guide gives no `P1` or `P2` for `CCID`.
+//! [`FIDO_READ_COMMAND`](super::FIDO_READ_COMMAND). The guide gives no `P1` or `P2` for `CCID`; the command line sends `00 00`, an inference
+//! (`docs/sources.md`).
 
 use super::InfoTag;
 use crate::{Error, tlv};

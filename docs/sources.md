@@ -457,7 +457,8 @@ Choices and inferences:
 
 - **Management application not used.** `config-reference` gives `0x1d` as the `CCID` read but no `P1` or `P2`, and no
   page read shows that command whole. `info --reader` reads through the OTP application, which `get-device-info` shows
-  byte for byte. A key with that application turned off will refuse it.
+  byte for byte. A key with that application turned off will refuse it. Changed on 2027-01-01 for `info --reader`: see
+  "Device information with the OTP application turned off".
 - **OTP slot bits** are taken from the first touch-level byte, from the examples; `ykdef` gives no byte order. Both
   bytes are shown.
 - **Empty PIV slot.** No page gives the status word of `GET METADATA` for a slot with no key, so every answer but
@@ -926,3 +927,14 @@ Choices and inferences:
 - **Nothing here was run against a key,** and no export from a real card has been given to `gpg`. The RSA, `P-256`,
   `P-384` and `Ed25519` export bytes are those `gpgkit` records that `GnuPG` 2.4.9 accepted from stand-in keys.
 | 2026-12-29 | the sections of "Static passwords, mode switching and the Security Domain" | `otp static`, `config mode` and `sd info` built over fake devices, with inferences |
+
+## Device information with the OTP application turned off (2027-01-01)
+
+A key with OTP disabled over `USB` answers `SELECT OTP` with `6A82`, so `info --reader` failed on it. On that answer
+alone it now selects the management application (`yubico:bio-mpe§OpenSC example`) and sends `INS 1D`
+(`yubico:config-reference§Reading Information`).
+
+- **`P1` and `P2` are `00 00` by inference.** No served page gives them. The owner chose this on 2027-01-01.
+- **Checked on one key,** a FIPS Nano with firmware 5.4.3: the answer gave the same fields and values as the `CTAP` read
+  of the same key. Nothing else was sent, and no `PIN`.
+- `config reset` still reads through the OTP application only, so what it refuses has not changed.
