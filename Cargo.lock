@@ -197,7 +197,7 @@ dependencies = [
 [[package]]
 name = "gpgkit"
 version = "0.1.0"
-source = "git+https://github.com/b1tninja-labs/gpgkit?rev=bb0806fea4ce68f1a516e9678eff214b7184842d#bb0806fea4ce68f1a516e9678eff214b7184842d"
+source = "git+https://github.com/b1tninja-labs/gpgkit?rev=401b5ab21a0fc67993c25284113f1b48c4660594#401b5ab21a0fc67993c25284113f1b48c4660594"
 dependencies = [
  "cryptokit",
 ]
